@@ -1,4 +1,4 @@
-# BTL IoT – Hệ thống Giám sát An ninh Camera Edge AI & CoreIOT Cloud
+# BTL – Hệ thống Giám sát An ninh Camera Edge AI & CoreIOT Cloud
 
 Dự án tích hợp hoàn chỉnh hệ thống **Camera AI An ninh & IoT Gateway** kết nối nền tảng đám mây **CoreIOT Cloud (ThingsBoard)**, bao gồm công việc của 3 thành viên:
 - **Thành viên 1 (Edge AI):** Nhận diện người qua YOLOv8n, cơ chế chống nhiễu kép (Quarantine Isolation + Causal Windowing 5s) và tạo cảnh báo ngữ nghĩa tự nhiên bằng Google Gemini LLM (`vision_agent.py`).
@@ -89,9 +89,9 @@ BTL_IoT_Camera_AI/
 ├── yolov8n.pt            # [TV1] Trọng số mô hình YOLOv8n tiền huấn luyện
 ├── config.py             # Quản lý cấu hình (.env + gateway_config.json) & hot-reload
 ├── state_store.py        # Lưu trữ trạng thái SQLite & Audit Log thời gian thực
-├── mqtt_gateway.py       # [T08] CoreIOT MQTT Gateway Client (đã vá type: Camera_AI)
-├── web_server.py         # [T07] Local Webserver FastAPI (MJPEG stream + Form cấu hình)
-├── streamlit_app.py      # [T10] Giao diện Dashboard cục bộ (Streamlit)
+├── mqtt_gateway.py       # CoreIOT MQTT Gateway Client (đã vá type: Camera_AI)
+├── web_server.py         # Local Webserver FastAPI (MJPEG stream + Form cấu hình)
+├── streamlit_app.py      # Giao diện Dashboard cục bộ (Streamlit)
 ├── gateway_main.py       # Tiến trình lõi tích hợp VisionAgent + Gateway + Webserver
 ├── run_all.py            # Script khởi chạy toàn bộ dịch vụ local bằng 1 lệnh
 ├── coreiot/              # [TV3] Cấu hình xuất xưởng CoreIOT (Rule Chain, Dashboard, Templates)
@@ -185,7 +185,7 @@ WEBSERVER_PORT=8000
 
 ---
 
-## 3. Thiết lập CoreIOT Cloud (TV3 – T15, T11, T12, T13)
+## 3. Thiết lập CoreIOT Cloud (TV3)
 
 Có 2 phương thức thiết lập nền tảng CoreIOT Cloud:
 
@@ -206,17 +206,17 @@ python tools/coreiot_setup.py --assign-only --forbidden 8 17
 
 ### Cách B: Thực hiện thủ công trên giao diện Web CoreIOT (Dùng để chụp ảnh báo cáo)
 
-#### Bước 3.1: Tạo Gateway (T15)
+#### Bước 3.1: Tạo Gateway
 1. Đăng nhập [app.coreiot.io](https://app.coreiot.io) → vào menu **Entities** → **Devices** → nhấn `+` (Add new device).
 2. Tên thiết bị: `BTL_PC_GATEWAY`.
 3. **Tích chọn "Is gateway"** *(Bắt buộc: nếu thiếu, Broker sẽ không nhận dạng Gateway API và không tự động sinh thiết bị con)*.
 4. Bỏ tích *Overwrite activity time for connected device* → Nhấn **Add**.
 5. Mở thiết bị `BTL_PC_GATEWAY` vừa tạo → tab **Details** → nhấn **Copy access token** (hoặc xem tại *Manage credentials*) → dán vào `.env` (`GATEWAY_ACCESS_TOKEN=`).
 
-#### Bước 3.2: Cấu hình Rule Chain lọc khung giờ cấm & báo động (T12)
+#### Bước 3.2: Cấu hình Rule Chain lọc khung giờ cấm & báo động
 1. Mở menu **Rule chains** → nhấn `+` → chọn **Import rule chain**.
 2. Chọn file [rulechain_btl_camera_ai_security.json] trong thư mục `coreiot/` → Nhấn **Import**.
-3. Mở Rule Chain vừa import → nhấn **Apply changes** (biểu tượng tích ✔ ở góc dưới cùng bên phải).
+3. Mở Rule Chain vừa import → nhấn **Apply changes** (biểu tượng tích ở góc dưới cùng bên phải).
 4. **Giải thích các node chính trong RuleChain:**
    - **Node 1 (message type switch):** Phân luồng bản tin. `Post telemetry` rẽ vào Node 2; `RPC Request to Device` rẽ vào Node 4.
    - **Node 2 (save timeseries):** Lưu trữ dữ liệu viễn trắc (`people_count`, `anomaly_detected`, `llm_alert`).
@@ -233,7 +233,7 @@ python tools/coreiot_setup.py --assign-only --forbidden 8 17
 4. Nhấn **Add**.
 5. *(Lưu ý: Do `mqtt_gateway.py` đã gửi kèm `"type": "Camera_AI"` khi connect, thiết bị con `Camera_AI_01` khi tự động tạo sẽ được gắn thẳng vào profile này).*
 
-#### Bước 3.4: Cấu hình Notification Center gửi chuông đỏ (T13)
+#### Bước 3.4: Cấu hình Notification Center gửi chuông đỏ
 1. **Tạo người nhận (Recipients):** Mở **Notification center** → **Recipients** → `+ Add recipients`:
    - Name: `BTL – Tenant administrators`
    - Type: `Platform users`
@@ -247,7 +247,7 @@ python tools/coreiot_setup.py --assign-only --forbidden 8 17
    - Icon: `notifications_active`, màu `#D12730` → **Add**.
 3. **Nối vào Rule Chain:** Mở lại Rule Chain `BTL Camera AI Security`, kéo node **send notification** vào cuối luồng, liên kết với Template và Recipients vừa tạo, nối từ nhánh `Success` của Node 9 sang Node Notification → **Apply changes**.
 
-#### Bước 3.5: Cấu hình Dashboard CoreIOT (T11)
+#### Bước 3.5: Cấu hình Dashboard CoreIOT
 1. Mở menu **Dashboards** → nhấn `+` → **Import dashboard**.
 2. Chọn file [dashboard_btl_camera_ai.json] trong thư mục `coreiot/` → Nhấn **Import**.
 3. Dashboard cung cấp đầy đủ các thành phần:
@@ -264,8 +264,8 @@ python tools/coreiot_setup.py --assign-only --forbidden 8 17
 
 ### 4.1 Khởi chạy đồng bộ bằng 1 lệnh (`run_all.py`)
 Script `run_all.py` sẽ khởi động song song 2 tiến trình:
-1. **IoT Gateway Backend (`gateway_main.py`):** Chạy Edge AI (TV1), MQTT Gateway Bridge T08 và Local Webserver FastAPI T07.
-2. **Streamlit Monitoring Dashboard (`streamlit_app.py`):** Giao diện theo dõi cục bộ T10.
+1. **IoT Gateway Backend (`gateway_main.py`):** Chạy Edge AI (TV1), MQTT Gateway Bridge và Local Webserver FastAPI.
+2. **Streamlit Monitoring Dashboard (`streamlit_app.py`):** Giao diện theo dõi cục bộ.
 
 * **Chế độ chạy thực tế (có Webcam & YOLOv8 + Gemini):**
   ```bash
@@ -295,8 +295,8 @@ streamlit run streamlit_app.py --server.port=8501
 
 | Dịch vụ | Địa chỉ URL | Mô tả chức năng |
 | :--- | :--- | :--- |
-| **Streamlit Dashboard (T10)** | `http://localhost:8501` | Giám sát trạng thái AI, đồ thị telemetry, nhật ký RPC và Audit Log. |
-| **Local Webserver (T07)** | `http://localhost:8000` | Trang trạng thái tổng quan và Form cấu hình động (hot-reload không cần tắt app). |
+| **Streamlit Dashboard** | `http://localhost:8501` | Giám sát trạng thái AI, đồ thị telemetry, nhật ký RPC và Audit Log. |
+| **Local Webserver** | `http://localhost:8000` | Trang trạng thái tổng quan và Form cấu hình động (hot-reload không cần tắt app). |
 | **Video Stream MJPEG** | `http://localhost:8000/video_feed` | Luồng hình ảnh camera trực tiếp có vẽ bounding box YOLO cho các máy trong mạng LAN. |
 | **Gateway REST API** | `http://localhost:8000/api/status` | API JSON báo cáo tình trạng kết nối MQTT, số người và trạng thái AI. |
 
@@ -332,12 +332,12 @@ python -m unittest discover -s tests -v
 
 | Bước | Thao tác thực hiện | Kết quả quan sát thực tế | Thành phần kiểm chứng |
 | :---: | :--- | :--- | :---: |
-| **1** | Chạy `python run_all.py` (với Token trong `.env`) | Console báo kết nối CoreIOT thành công. Trên CoreIOT mục Devices xuất hiện `Camera_AI_01` (Active, profile `Camera_AI`). | T15 (Đồng bộ Gateway) |
-| **2** | Đứng trước Webcam ~2 giây (vượt qua 15 frame Quarantine) | Sau đúng chu kỳ 5s Causal Window: Streamlit UI và CoreIOT Dashboard cập nhật `people_count = 1`, `anomaly_detected = true`, bảng LLM hiện câu cảnh báo tiếng Việt từ Gemini. | TV1 + TV2 + T11 (Telemetry) |
-| **3** | Gạt **Công tắc an ninh AI** sang **OFF** trên CoreIOT Dashboard | Công tắc chuyển trạng thái tức thì không xoay vòng/timeout. Streamlit UI chuyển sang trạng thái "Tắt AI", webcam không tốn tài nguyên gọi Gemini, `people_count` trả về `0`. | T11 + T08 (RPC Điều khiển) |
-| **4** | Gạt lại sang **ON** | AI kích hoạt trở lại. Làm mới trang Dashboard CoreIOT vẫn giữ đúng trạng thái ON (nhờ RPC `get_ai_status`). | T11 + T08 (RPC Phản hồi) |
-| **5** | Đặt khung giờ cấm trùng giờ hiện tại (vd: `python tools/coreiot_setup.py --assign-only --forbidden 8 17`) và xuất hiện trước camera | Xuất hiện Alarm mức **Critical** loại `Xâm nhập ngoài giờ`. Quả chuông góc trên CoreIOT báo đỏ và hiển thị chi tiết câu văn Gemini sinh ra. | T12 + T13 (Rule Chain & Alert) |
-| **6** | Rời khỏi vùng quan sát của Webcam | Sau 5s, Alarm trên CoreIOT tự động chuyển sang trạng thái **Cleared**. | T12 (Tự động xóa cảnh báo) |
+| **1** | Chạy `python run_all.py` (với Token trong `.env`) | Console báo kết nối CoreIOT thành công. Trên CoreIOT mục Devices xuất hiện `Camera_AI_01` (Active, profile `Camera_AI`). | (Đồng bộ Gateway) |
+| **2** | Đứng trước Webcam ~2 giây (vượt qua 15 frame Quarantine) | Sau đúng chu kỳ 5s Causal Window: Streamlit UI và CoreIOT Dashboard cập nhật `people_count = 1`, `anomaly_detected = true`, bảng LLM hiện câu cảnh báo tiếng Việt từ Gemini. | TV1 + TV2 + (Telemetry) |
+| **3** | Gạt **Công tắc an ninh AI** sang **OFF** trên CoreIOT Dashboard | Công tắc chuyển trạng thái tức thì không xoay vòng/timeout. Streamlit UI chuyển sang trạng thái "Tắt AI", webcam không tốn tài nguyên gọi Gemini, `people_count` trả về `0`. | (RPC Điều khiển) |
+| **4** | Gạt lại sang **ON** | AI kích hoạt trở lại. Làm mới trang Dashboard CoreIOT vẫn giữ đúng trạng thái ON (nhờ RPC `get_ai_status`). | (RPC Phản hồi) |
+| **5** | Đặt khung giờ cấm trùng giờ hiện tại (vd: `python tools/coreiot_setup.py --assign-only --forbidden 8 17`) và xuất hiện trước camera | Xuất hiện Alarm mức **Critical** loại `Xâm nhập ngoài giờ`. Quả chuông góc trên CoreIOT báo đỏ và hiển thị chi tiết câu văn Gemini sinh ra. | (Rule Chain & Alert) |
+| **6** | Rời khỏi vùng quan sát của Webcam | Sau 5s, Alarm trên CoreIOT tự động chuyển sang trạng thái **Cleared**. | (Tự động xóa cảnh báo) |
 
 ---
 
