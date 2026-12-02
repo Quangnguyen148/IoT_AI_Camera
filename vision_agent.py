@@ -42,7 +42,7 @@ if not logger.handlers:
         logging.Formatter("[%(asctime)s] %(name)s | %(levelname)s | %(message)s")
     )
     logger.addHandler(_handler)
-
+logger.propagate = False
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 1. DATA CONTRACT – Pydantic v2
@@ -221,8 +221,15 @@ class _LLMCaller:
                 if text:
                     return text
             except Exception as exc:  # noqa: BLE001
-                logger.error("Lỗi khi gọi Gemini API: %s", exc)
-
+                err_str = str(exc)
+                if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                    logger.warning(
+                        "Gemini API hết quota (429) – dùng cảnh báo dự phòng."
+                    )
+                else:
+                    short_err = err_str.splitlines()[0][:120]
+                    logger.error("Lỗi Gemini API: %s", short_err)
+                    
         # Fallback – đảm bảo luôn có output hợp lệ
         return f"[CẢNH BÁO] Phát hiện {people_count} người trong vùng giám sát!"
 
