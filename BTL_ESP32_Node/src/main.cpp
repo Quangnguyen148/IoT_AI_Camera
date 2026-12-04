@@ -57,7 +57,14 @@ void internet_task(void *pvParameters)
     }
   }
 }
-
+static void pixel(uint8_t r, uint8_t g, uint8_t b)
+{
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  rgbLedWrite(NEOPIXEL_PIN, r, g, b);
+#else
+  neopixelWrite(NEOPIXEL_PIN, r, g, b);
+#endif
+}
 // Báo động tại chỗ: LED1 nhấp nháy 400 ms, còi 2 tông (nếu có BUZZER_PIN)
 void alarm_task(void *pvParameters)
 {
@@ -71,6 +78,7 @@ void alarm_task(void *pvParameters)
     {
       phase = !phase;
       digitalWrite(LED1_PIN, phase ? HIGH : LOW);
+            pixel(phase ? 120 : 0, 0, 0);
 #if BUZZER_PIN >= 0
       tone(BUZZER_PIN, phase ? 1800 : 1200, 150);
 #endif
@@ -79,6 +87,7 @@ void alarm_task(void *pvParameters)
     {
       phase = false;
       digitalWrite(LED1_PIN, LOW);
+            pixel(0, 0, 0);
     }
     vTaskDelay(pdMS_TO_TICKS(400));
   }

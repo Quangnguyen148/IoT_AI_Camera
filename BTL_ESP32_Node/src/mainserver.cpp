@@ -15,6 +15,7 @@
 
 #include "mainserver.h"
 #include <Preferences.h>
+#include "driver/gpio.h"
 
 WebServer server(80);
 
@@ -302,6 +303,8 @@ void main_server_task(void *pvParameters)
   pinMode(BOOT_PIN, INPUT_PULLUP);
   pinMode(LED1_PIN, OUTPUT);          // FIX B5
   pinMode(LED2_PIN, OUTPUT);          // FIX B5
+  gpio_set_drive_capability((gpio_num_t)LED1_PIN, GPIO_DRIVE_CAP_0);
+  gpio_set_drive_capability((gpio_num_t)LED2_PIN, GPIO_DRIVE_CAP_0);
   digitalWrite(LED1_PIN, LOW);
   digitalWrite(LED2_PIN, LOW);
 

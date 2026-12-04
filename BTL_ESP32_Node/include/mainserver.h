@@ -5,10 +5,10 @@
 #include <WebServer.h>
 #include "global.h"
 
-// Chân giống LAB4 – kiểm tra lại với sơ đồ chân YoloUNO và cách đấu dây
-#define LED1_PIN 48   // LED1 = ĐÈN BÁO ĐỘNG (nhấp nháy khi có xâm nhập)
-#define LED2_PIN 41   // LED2 = đèn bật/tắt tay từ trang web
-#define BOOT_PIN 0    // Nút BOOT: quay về chế độ AP
+#define LED1_PIN 48      // D13 – cắm LED: chân dài vào D13, chân ngắn vào GND bên cạnh
+#define LED2_PIN 47      // D12 – không bắt buộc
+#define NEOPIXEL_PIN 45  // LED RGB có sẵn trên mạch
+#define BOOT_PIN 0       // Nút BOOT: quay về chế độ AP
 
 #ifndef BUZZER_PIN
 #define BUZZER_PIN -1 // Đặt trong platformio.ini (build_flags). -1 = không có còi
