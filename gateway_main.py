@@ -11,6 +11,9 @@ Chạy thực tế:
 
 Chạy giả lập không cần Webcam (để test MQTT/CoreIOT/UI):
     python gateway_main.py --mock
+
+Node ESP32 (YoloUNO) trong mạng LAN: ESP32 tự đăng ký IP qua /api/esp32/register
+    python gateway_main.py --mock-esp32       # giả lập ESP32 khi chưa có mạch
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from mqtt_gateway import CoreIOTGatewayClient
 from state_store import StateStore
 from vision_agent import VisionAgent
 from web_server import create_web_app
+from esp32_node import ESP32Node
 
 # Đảm bảo log tiếng Việt không lỗi encoding trên Windows Console
 if hasattr(sys.stdout, "reconfigure"):
@@ -45,7 +49,7 @@ logger = logging.getLogger("GatewayMain")
 class GatewayOrchestrator:
     """Điều phối vòng đời giữa VisionAgent, MQTT Gateway (T08) và Webserver (T07)."""
 
-    def __init__(self, mock_mode: bool = False) -> None:
+    def __init__(self, mock_mode: bool = False, mock_esp32: bool = False) -> None:
         self._mock_mode = mock_mode
         self._stop_event = threading.Event()
 
@@ -76,6 +80,18 @@ class GatewayOrchestrator:
             on_get_ai_status=self.get_ai_status,
         )
 
+        # ── Node ESP32 (thiết bị con thứ 2 của Gateway, trong mạng LAN) ──
+        esp_name = cfg.esp32_device_name
+        self.esp32 = ESP32Node(
+            host=cfg.esp32_host,
+            device_name=esp_name,
+            state_store=self.state_store,
+            mock=mock_esp32,
+            on_telemetry=lambda values: self.mqtt_gateway.publish_device_telemetry(esp_name, values),
+            on_link_change=lambda online: self.mqtt_gateway.set_device_online(esp_name, online),
+        )
+        self.mqtt_gateway.register_device(esp_name, self.esp32.handle_rpc)
+
         self.config_manager.register_listener(self._on_config_updated)
 
         self.web_app = create_web_app(
@@ -84,6 +100,8 @@ class GatewayOrchestrator:
             get_frame_fn=self.get_latest_frame,
             set_ai_status_fn=lambda s: self.set_ai_status(s, source="WebAPI", sync_cloud=True),
             get_ai_status_fn=self.get_ai_status,
+            esp32_register_fn=self.register_esp32,
+            esp32_alarm_fn=self.esp32.set_alarm,
         )
 
     def set_ai_status(self, status: bool, source: str = "Local", sync_cloud: bool = True) -> None:
@@ -105,6 +123,20 @@ class GatewayOrchestrator:
         )
         if sync_cloud and hasattr(self, "mqtt_gateway") and self.mqtt_gateway is not None:
             self.mqtt_gateway.publish_ai_status(status_bool)
+
+    def register_esp32(self, ip: str, name: str | None = None) -> None:
+        """ESP32 tự báo IP khi kết nối router. Lưu lại để lần chạy sau dùng ngay."""
+        if self.esp32.register(ip, name) and self.config_manager.get().esp32_host != ip:
+            self.config_manager.update({"esp32_host": ip})
+
+    def _publish_ai(self, payload: dict) -> None:
+        """Đẩy kết quả AI lên CoreIOT và xuống dashboard của ESP32."""
+        self.mqtt_gateway.publish_telemetry(payload)
+        self.esp32.push_ai(
+            payload.get("people_count", 0),
+            bool(payload.get("anomaly_detected", False)),
+            self.get_ai_status(),
+        )
 
     def get_ai_status(self) -> bool:
         if self._agent is not None:
@@ -153,7 +185,7 @@ class GatewayOrchestrator:
                         ),
                         "ai_active": True,
                     }
-                self.mqtt_gateway.publish_telemetry(payload)
+                self._publish_ai(payload)
             return
 
         assert self._agent is not None
@@ -161,13 +193,14 @@ class GatewayOrchestrator:
             for ai_payload in self._agent.run_inference_loop():
                 if self._stop_event.is_set():
                     break
-                self.mqtt_gateway.publish_telemetry(ai_payload)
+                self._publish_ai(ai_payload)
         except Exception as exc:
             logger.exception("Luồng VisionAgent gặp lỗi: %s", exc)
 
     def run(self) -> None:
         cfg = self.config_manager.get()
         self.mqtt_gateway.start()
+        self.esp32.start()
 
         ai_thread = threading.Thread(target=self._ai_worker_loop, name="AI-Telemetry-Worker", daemon=True)
         ai_thread.start()
@@ -193,6 +226,7 @@ class GatewayOrchestrator:
             server.run()
         finally:
             self._stop_event.set()
+            self.esp32.stop()
             self.mqtt_gateway.stop()
             logger.info("IoT Gateway đã dừng hoàn toàn.")
 
@@ -204,7 +238,12 @@ if __name__ == "__main__":
         action="store_true",
         help="Chạy giả lập dữ liệu AI mỗi 5s mà không cần mở Webcam thật",
     )
+    parser.add_argument(
+        "--mock-esp32",
+        action="store_true",
+        help="Giả lập Node ESP32 (đèn/còi báo động) khi chưa có mạch",
+    )
     args = parser.parse_args()
 
-    orchestrator = GatewayOrchestrator(mock_mode=args.mock)
+    orchestrator = GatewayOrchestrator(mock_mode=args.mock, mock_esp32=args.mock_esp32)
     orchestrator.run()

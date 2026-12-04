@@ -6,10 +6,10 @@ Phục vụ đồng bộ dữ liệu giữa Gateway (T08), Webserver (T07) và S
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -39,6 +39,15 @@ class StateStore:
         self._latest_gateway_json: dict = {}
         self._last_publish_iso: str = "Chưa có"
         self._total_published: int = 0
+        self._esp32: dict = {
+            "enabled": False,
+            "connected": False,
+            "host": "",
+            "web_url": "",
+            "message": "Chưa có ESP32",
+            "alarm_on": False,
+            "last_update": "Chưa có",
+        }
 
         self._init_db()
 
@@ -51,6 +60,7 @@ class StateStore:
                 yield conn
         finally:
             conn.close()
+
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:
@@ -97,6 +107,17 @@ class StateStore:
         with self._lock:
             self._mqtt_connected = bool(connected)
             self._mqtt_status_msg = message or ("Đã kết nối" if connected else "Mất kết nối")
+
+    def update_esp32(self, **fields) -> None:
+        """Cập nhật trạng thái node ESP32 (báo động, kết nối LAN)."""
+        with self._lock:
+            self._esp32.update(fields)
+            if "alarm_on" in fields:
+                self._esp32["last_update"] = _now_iso()
+
+    def get_esp32(self) -> dict:
+        with self._lock:
+            return dict(self._esp32)
 
     def record_telemetry(
         self,
@@ -177,6 +198,7 @@ class StateStore:
                 "latest_gateway_json": dict(self._latest_gateway_json),
                 "last_publish_iso": self._last_publish_iso,
                 "total_published": self._total_published,
+                "esp32": dict(self._esp32),
             }
 
     def get_recent_telemetry(self, limit: int = 100) -> list[dict]:

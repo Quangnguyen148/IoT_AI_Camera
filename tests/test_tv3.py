@@ -103,6 +103,15 @@ class TestRuleChainScripts(unittest.TestCase):
         self.assertEqual(md["people_count"], "2")
 
 
+@unittest.skipIf(NODE is None, "Cần Node.js")
+class TestAlarmScripts(unittest.TestCase):
+    def test_alarm_rpc_messages(self):
+        on = run_js(t.ALARM_ON_JS, {"type": t.ALARM_TYPE}, {"deviceName": t.DEVICE_NAME})
+        off = run_js(t.ALARM_OFF_JS, {"type": t.ALARM_TYPE}, {"deviceName": t.DEVICE_NAME})
+        self.assertEqual(on["msg"], {"method": "set_alarm", "params": True})
+        self.assertEqual(off["msg"], {"method": "set_alarm", "params": False})
+
+
 class TestJsonTemplates(unittest.TestCase):
     def test_rule_chain_structure(self):
         for with_notify in (False, True):
@@ -120,6 +129,19 @@ class TestJsonTemplates(unittest.TestCase):
             self.assertIn((0, "RPC Request to Device"), types)  # bắt buộc để Switch RPC không timeout
             has_notify = any(n["type"].endswith("TbNotificationNode") for n in nodes)
             self.assertEqual(has_notify, with_notify)
+            # Node ESP32: Alarm Created/Cleared -> lệnh báo động -> đổi originator -> node RPC
+            by_type = {n["name"]: i for i, n in enumerate(nodes)}
+            change = next(i for i, n in enumerate(nodes) if n["type"].endswith("TbChangeOriginatorNode"))
+            self.assertEqual(nodes[change]["configuration"]["entityNamePattern"], t.ESP32_NAME)
+            rpc = next(i for i, n in enumerate(nodes) if n["type"].endswith("TbSendRPCRequestNode"))
+            edges = {(c["fromIndex"], c["toIndex"], c["type"]) for c in conns}
+            self.assertIn((change, rpc, "Success"), edges)
+            on = by_type["Lệnh bật báo động ESP32"]
+            off = by_type["Lệnh tắt báo động ESP32"]
+            create = next(i for i, n in enumerate(nodes) if n["type"].endswith("TbCreateAlarmNode"))
+            clear = next(i for i, n in enumerate(nodes) if n["type"].endswith("TbClearAlarmNode"))
+            self.assertIn((create, on, "Created"), edges)
+            self.assertIn((clear, off, "Cleared"), edges)
 
     def test_dashboard_contract(self):
         d = t.build_dashboard()

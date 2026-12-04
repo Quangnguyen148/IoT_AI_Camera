@@ -1,6 +1,6 @@
 """
 test_esp32_node.py – Kiểm thử liên kết Gateway <-> Node ESP32 (không cần mạch, không cần Internet)
-    python -m unittest test_esp32_node -v
+    python -m unittest discover -s tests -v
 
 Dựng một "ESP32 giả" bằng http.server, trả lời đúng các route của firmware BTL_ESP32_Node:
 /status, /alarm, /update. Kiểm tra:
@@ -14,6 +14,7 @@ Dựng một "ESP32 giả" bằng http.server, trả lời đúng các route c�
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import threading
 import time
@@ -23,7 +24,11 @@ from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlparse
 
-from config import ConfigManager
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from config import ConfigManager  # noqa: E402
 from esp32_node import ESP32Node
 from mqtt_gateway import CoreIOTGatewayClient
 from state_store import StateStore
