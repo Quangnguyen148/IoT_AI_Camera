@@ -1,0 +1,12 @@
+# Bí mật – KHÔNG đưa lên GitHub
+.env
+gateway_config.json
+
+# Dữ liệu chạy thử
+*.db
+__pycache__/
+*.pyc
+
+# PlatformIO / VS Code
+.pio/
+.vscode/
