@@ -20,7 +20,9 @@ __pycache__/
 *.sqlite3
 gateway_config.json
 
-# IDE & OS cache files
+# IDE, PlatformIO & OS cache files
+.pio/
+.cph/
 .vscode/
 .idea/
 .DS_Store

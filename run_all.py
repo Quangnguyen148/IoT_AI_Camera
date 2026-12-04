@@ -3,6 +3,7 @@ run_all.py – Khởi chạy đồng thời Gateway Backend (T08 + T07 + AI) và
 Sử dụng:
     python run_all.py
     python run_all.py --mock
+    python run_all.py --mock --mock-esp32
 """
 
 from __future__ import annotations

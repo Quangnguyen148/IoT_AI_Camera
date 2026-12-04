@@ -207,13 +207,26 @@ class TestIoTGatewayMember2(unittest.TestCase):
 
     @unittest.skipUnless(HAS_FASTAPI, "Cần cài đặt fastapi và httpx để kiểm thử Webserver")
     def test_webserver_endpoints_and_config_reload(self) -> None:
-        """Kiểm tra Webserver T07: API status, toggle AI idempotent và lưu cấu hình HTML."""
+        """Kiểm tra Webserver T07: API status, toggle AI idempotent, ESP32 APIs và lưu cấu hình HTML."""
+        esp32_registered: list[tuple[str, str | None]] = []
+        esp32_alarm = {"on": False}
+
+        def reg_fn(ip: str, name: str | None = None) -> None:
+            esp32_registered.append((ip, name))
+
+        def alarm_fn(on: bool) -> bool:
+            esp32_alarm["on"] = bool(on)
+            self.store.update_esp32(alarm_on=esp32_alarm["on"])
+            return esp32_alarm["on"]
+
         app = create_web_app(
             config_manager=self.cfg_mgr,
             state_store=self.store,
             get_frame_fn=lambda: None,
             set_ai_status_fn=self.set_ai,
             get_ai_status_fn=self.get_ai,
+            esp32_register_fn=reg_fn,
+            esp32_alarm_fn=alarm_fn,
         )
         client = TestClient(app)
 
@@ -245,6 +258,19 @@ class TestIoTGatewayMember2(unittest.TestCase):
         self.assertEqual(toggle_res4.status_code, 200)
         self.assertFalse(toggle_res4.json()["ai_active"])
         self.assertFalse(self.ai_state)
+
+        # Kiểm tra API đăng ký & báo động Node ESP32 (idempotent)
+        reg_res = client.get("/api/esp32/register", params={"ip": "192.168.1.77", "name": "ESP32_Node_01"})
+        self.assertEqual(reg_res.status_code, 200)
+        self.assertEqual(esp32_registered, [("192.168.1.77", "ESP32_Node_01")])
+
+        al_res1 = client.post("/api/esp32/alarm", json={"active": True})
+        self.assertEqual(al_res1.status_code, 200)
+        self.assertTrue(al_res1.json()["alarm_on"])
+        al_res2 = client.post("/api/esp32/alarm", json={"active": True})
+        self.assertTrue(al_res2.json()["alarm_on"])
+        al_res3 = client.post("/api/esp32/alarm", json={"status": False})
+        self.assertFalse(al_res3.json()["alarm_on"])
 
         # Kiểm tra lưu cấu hình qua form HTML
         cfg_res = client.post(

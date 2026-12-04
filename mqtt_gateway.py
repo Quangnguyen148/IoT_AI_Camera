@@ -8,6 +8,11 @@ Tuân thủ 100% Hợp đồng Dữ liệu & Topic MQTT Gateway API của CoreIO
   • Publish attributes: v1/gateway/attributes -> {"Camera_AI_01": {"ai_active": bool}}
   • Subscribe RPC     : v1/gateway/rpc & v1/devices/me/rpc/request/+
   • Reply RPC         : v1/gateway/rpc/response/{request_id} & v1/gateway/rpc & v1/devices/me/rpc/response/{request_id}
+
+Bổ sung Node ESP32: Gateway quản lý thêm thiết bị con trong mạng LAN (vd "ESP32_Node_01").
+  • register_device(name, rpc_handler)     – đăng ký thiết bị con và hàm xử lý RPC riêng
+  • set_device_online(name, online)        – gửi v1/gateway/connect / disconnect khi node online/offline
+  • publish_device_telemetry(name, values) – đẩy telemetry của thiết bị phụ lên v1/gateway/telemetry
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ logger = logging.getLogger("CoreIOTGateway")
 
 
 class CoreIOTGatewayClient:
-    """MQTT Gateway Bridge giữa Edge AI (TV1) và CoreIOT Cloud (TV3)."""
+    """MQTT Gateway Bridge giữa Edge AI (TV1), Node ESP32 (TV2) và CoreIOT Cloud (TV3)."""
 
     TOPIC_CONNECT = "v1/gateway/connect"
     TOPIC_DISCONNECT = "v1/gateway/disconnect"
@@ -43,7 +48,7 @@ class CoreIOTGatewayClient:
         self,
         config: GatewayConfig,
         state_store: StateStore,
-        on_set_ai_status: Callable[[bool], None],
+        on_set_ai_status: Callable[..., None],
         on_get_ai_status: Callable[[], bool],
     ) -> None:
         self._config = config
@@ -55,6 +60,8 @@ class CoreIOTGatewayClient:
         self._client: mqtt.Client | None = None
         self._connected = False
         self._last_published_ai_status: bool | None = None
+        # Thiết bị con phụ (Node ESP32...): name -> {"rpc": handler(method, params), "online": bool}
+        self._extra_devices: dict[str, dict] = {}
 
     @property
     def is_connected(self) -> bool:
@@ -67,6 +74,7 @@ class CoreIOTGatewayClient:
 
         with self._lock:
             cfg = self._config
+            self._last_published_ai_status = None
 
             if not cfg.gateway_access_token or cfg.gateway_access_token.startswith("YOUR_"):
                 msg = "Chưa cấu hình GATEWAY_ACCESS_TOKEN (chạy chế độ Offline Local)."
@@ -103,12 +111,14 @@ class CoreIOTGatewayClient:
         client_to_stop: mqtt.Client | None = None
         device_name: str = ""
         was_connected: bool = False
+        online_extras: list[str] = []
 
         with self._lock:
             if self._client is not None:
                 client_to_stop = self._client
                 was_connected = self._connected
                 device_name = self._config.device_name
+                online_extras = [n for n, d in self._extra_devices.items() if d.get("online")]
                 self._client = None
                 self._connected = False
                 self._store.set_mqtt_status(False, "Đã ngắt kết nối")
@@ -118,6 +128,8 @@ class CoreIOTGatewayClient:
                 if was_connected:
                     disconnect_payload = json.dumps({"device": device_name})
                     client_to_stop.publish(self.TOPIC_DISCONNECT, disconnect_payload, qos=1)
+                    for extra_name in online_extras:
+                        client_to_stop.publish(self.TOPIC_DISCONNECT, json.dumps({"device": extra_name}), qos=1)
                 client_to_stop.disconnect()
                 client_to_stop.loop_stop()
             except Exception as exc:
@@ -149,6 +161,36 @@ class CoreIOTGatewayClient:
         )
         reconnect_thread.start()
 
+    # ── Thiết bị con phụ (Node ESP32) ───────────────────────────────────
+
+    def register_device(self, device_name: str, rpc_handler: Callable[[str, object], object]) -> None:
+        """Đăng ký thiết bị con phụ cùng hàm xử lý RPC của nó."""
+        with self._lock:
+            self._extra_devices[device_name] = {"rpc": rpc_handler, "online": False}
+
+    def set_device_online(self, device_name: str, online: bool) -> None:
+        """Báo CoreIOT thiết bị con online/offline (khi Node ESP32 vào/ra mạng LAN)."""
+        with self._lock:
+            dev = self._extra_devices.get(device_name)
+            if dev is None:
+                return
+            dev["online"] = bool(online)
+            client, connected = self._client, self._connected
+        if client is not None and connected:
+            topic = self.TOPIC_CONNECT if online else self.TOPIC_DISCONNECT
+            client.publish(topic, json.dumps({"device": device_name}), qos=1)
+            logger.info("Thiết bị con '%s' -> %s", device_name, "ONLINE" if online else "OFFLINE")
+
+    def publish_device_telemetry(self, device_name: str, values: dict) -> dict:
+        """Đẩy telemetry của thiết bị con phụ lên v1/gateway/telemetry (cùng định dạng Gateway API)."""
+        envelope = {device_name: [{"ts": int(time.time() * 1000), "values": dict(values)}]}
+        with self._lock:
+            client, connected = self._client, self._connected
+        if client is not None and connected:
+            client.publish(self.TOPIC_TELEMETRY, json.dumps(envelope, ensure_ascii=False), qos=1)
+            logger.info("Đã đẩy Telemetry %s: %s", device_name, json.dumps(values, ensure_ascii=False))
+        return envelope
+
     @staticmethod
     def _create_paho_client(client_id: str) -> mqtt.Client:
         """Tương thích cả paho-mqtt v2.x lẫn v1.x."""
@@ -169,13 +211,19 @@ class CoreIOTGatewayClient:
                 self._connected = True
                 device_name = self._config.device_name
                 host = self._config.coreiot_host
+                online_extras = [n for n, d in self._extra_devices.items() if d.get("online")]
 
             self._store.set_mqtt_status(True, f"Đã kết nối ({host})")
             logger.info("Kết nối CoreIOT thành công! Đang đăng ký thiết bị con '%s'...", device_name)
 
-            # 1. Báo cáo thiết bị con online qua Gateway API
+            # 1. Báo cáo thiết bị con Camera_AI_01 online kèm type: Camera_AI (tự gán Device Profile)
             connect_payload = json.dumps({"device": device_name, "type": "Camera_AI"}, ensure_ascii=False)
             client.publish(self.TOPIC_CONNECT, connect_payload, qos=1)
+
+            # Báo cáo các thiết bị con phụ đang online (vd ESP32_Node_01)
+            for extra_name in online_extras:
+                client.publish(self.TOPIC_CONNECT, json.dumps({"device": extra_name}), qos=1)
+                logger.info("Đăng ký thiết bị con phụ '%s'", extra_name)
 
             # 2. Lắng nghe lệnh RPC từ CoreIOT Dashboard (Cả subdevice RPC lẫn Direct Device RPC)
             client.subscribe([(self.TOPIC_RPC, 1), (self.TOPIC_DEVICE_RPC_REQUEST, 1)])
@@ -251,7 +299,18 @@ class CoreIOTGatewayClient:
                 request_id,
                 params,
             )
-            response_value = self._dispatch_rpc(method=method, params=params)
+
+            with self._lock:
+                extra = self._extra_devices.get(device_name)
+
+            if extra is not None:
+                try:
+                    response_value = bool(extra["rpc"](method, params))
+                except Exception as exc:
+                    logger.error("RPC %s cho %s lỗi: %s", method, device_name, exc)
+                    response_value = False
+            else:
+                response_value = self._dispatch_rpc(method=method, params=params)
 
             if request_id is not None:
                 self._send_rpc_response(
@@ -381,8 +440,8 @@ class CoreIOTGatewayClient:
             # 1. Đẩy Client Attribute lên v1/gateway/attributes (để Switch Widget tự bật/tắt realtime)
             attr_envelope = {
                 device_name: {
-                    "ai_active": bool(active),
-                    "ai_status": bool(active),
+                    "ai_active": status_bool,
+                    "ai_status": status_bool,
                 }
             }
             attr_json = json.dumps(attr_envelope, ensure_ascii=False)
@@ -396,9 +455,9 @@ class CoreIOTGatewayClient:
                     {
                         "ts": ts_ms,
                         "values": {
-                            "ai_active": bool(active),
-                            "people_count": 0 if not active else 0,
-                            "anomaly_detected": False if not active else False,
+                            "ai_active": status_bool,
+                            "people_count": 0,
+                            "anomaly_detected": False,
                         },
                     }
                 ]

@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -39,13 +39,27 @@ class StateStore:
         self._latest_gateway_json: dict = {}
         self._last_publish_iso: str = "Chưa có"
         self._total_published: int = 0
+        self._esp32: dict = {
+            "enabled": False,
+            "connected": False,
+            "host": "",
+            "web_url": "",
+            "message": "Chưa có ESP32",
+            "alarm_on": False,
+            "last_update": "Chưa có",
+        }
 
         self._init_db()
 
-    @contextmanager
-    def _connect(self):
+    def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        return conn
+
+    @contextmanager
+    def _db(self):
+        """Mở kết nối, commit khi xong rồi ĐÓNG hẳn (tránh khoá file .db trên Windows)."""
+        conn = self._connect()
         try:
             with conn:
                 yield conn
@@ -53,7 +67,7 @@ class StateStore:
             conn.close()
 
     def _init_db(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._db() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS telemetry_logs (
@@ -98,6 +112,17 @@ class StateStore:
             self._mqtt_connected = bool(connected)
             self._mqtt_status_msg = message or ("Đã kết nối" if connected else "Mất kết nối")
 
+    def update_esp32(self, **fields) -> None:
+        """Cập nhật trạng thái node ESP32 (báo động, kết nối LAN)."""
+        with self._lock:
+            self._esp32.update(fields)
+            if "alarm_on" in fields:
+                self._esp32["last_update"] = _now_iso()
+
+    def get_esp32(self) -> dict:
+        with self._lock:
+            return dict(self._esp32)
+
     def record_telemetry(
         self,
         device_name: str,
@@ -116,7 +141,7 @@ class StateStore:
             if sent_to_cloud:
                 self._total_published += 1
 
-            with self._connect() as conn:
+            with self._db() as conn:
                 conn.execute(
                     """
                     INSERT INTO telemetry_logs (
@@ -129,7 +154,7 @@ class StateStore:
                         iso_time,
                         device_name,
                         int(values.get("people_count", 0)),
-                        1 if values.get("anomaly_detected", False) else 0,
+                        1 if values.get("anomaly_detected") else 0,
                         str(values.get("llm_alert", "")),
                         1 if sent_to_cloud else 0,
                         raw_str,
@@ -139,7 +164,7 @@ class StateStore:
 
     def record_rpc(
         self,
-        request_id: str,
+        request_id: str | int,
         device_name: str,
         method: str,
         params: object,
@@ -147,7 +172,7 @@ class StateStore:
     ) -> None:
         ts_ms = int(time.time() * 1000)
         iso_time = _now_iso()
-        with self._lock, self._connect() as conn:
+        with self._lock, self._db() as conn:
             conn.execute(
                 """
                 INSERT INTO rpc_logs (
@@ -177,10 +202,11 @@ class StateStore:
                 "latest_gateway_json": dict(self._latest_gateway_json),
                 "last_publish_iso": self._last_publish_iso,
                 "total_published": self._total_published,
+                "esp32": dict(self._esp32),
             }
 
     def get_recent_telemetry(self, limit: int = 100) -> list[dict]:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._db() as conn:
             rows = conn.execute(
                 """
                 SELECT id, ts_ms, iso_time, device_name, people_count,
@@ -189,7 +215,7 @@ class StateStore:
                 ORDER BY id DESC
                 LIMIT ?
                 """,
-                (int(limit),),
+                (limit,),
             ).fetchall()
             return [
                 {
@@ -207,7 +233,7 @@ class StateStore:
             ]
 
     def get_recent_rpcs(self, limit: int = 50) -> list[dict]:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._db() as conn:
             rows = conn.execute(
                 """
                 SELECT id, ts_ms, iso_time, request_id, device_name,
@@ -216,12 +242,12 @@ class StateStore:
                 ORDER BY id DESC
                 LIMIT ?
                 """,
-                (int(limit),),
+                (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
 
     def clear_logs(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._db() as conn:
             conn.execute("DELETE FROM telemetry_logs")
             conn.execute("DELETE FROM rpc_logs")
             conn.commit()

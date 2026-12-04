@@ -1,7 +1,7 @@
 {
   "ruleChain": {
     "additionalInfo": {
-      "description": "BTL IoT – TV3. T12: tạo cảnh báo khi people_count > 0 trong khung giờ cấm; T13: gửi notification (chuông đỏ). Gán làm Default rule chain của Device profile 'Camera_AI'."
+      "description": "BTL IoT – TV3. T12: tạo cảnh báo khi people_count > 0 trong khung giờ cấm, đồng thời RPC set_alarm bật đèn/còi trên Node ESP32 (ESP32_Node_01); T13: gửi notification (chuông đỏ). Gán làm Default rule chain của Device profile 'Camera_AI'."
     },
     "name": "BTL Camera AI Security",
     "type": "CORE",
@@ -167,6 +167,65 @@
           "jsScript": "// T13 – Chuẩn bị biến cho mẫu thông báo (Notification template)\n// msg lúc này là đối tượng Alarm vừa được tạo; đưa thông tin cần hiển thị vào metadata\nvar d = msg.details || {};\nmetadata.people_count = String(d.people_count !== undefined ? d.people_count : '');\nmetadata.llm_alert = d.llm_alert ? String(d.llm_alert) : 'Phát hiện người trong khung giờ cấm';\nmetadata.alarm_type = String(msg.type || '');\nmetadata.alarm_severity = String(msg.severity || '');\nmetadata.hour_vn = String(d.hour_vn !== undefined ? d.hour_vn : '');\nreturn {msg: msg, metadata: metadata, msgType: msgType};\n",
           "tbelScript": "// T13 – Chuẩn bị biến cho mẫu thông báo (Notification template)\n// msg lúc này là đối tượng Alarm vừa được tạo; đưa thông tin cần hiển thị vào metadata\nvar d = msg.details || {};\nmetadata.people_count = String(d.people_count !== undefined ? d.people_count : '');\nmetadata.llm_alert = d.llm_alert ? String(d.llm_alert) : 'Phát hiện người trong khung giờ cấm';\nmetadata.alarm_type = String(msg.type || '');\nmetadata.alarm_severity = String(msg.severity || '');\nmetadata.hour_vn = String(d.hour_vn !== undefined ? d.hour_vn : '');\nreturn {msg: msg, metadata: metadata, msgType: msgType};\n"
         }
+      },
+      {
+        "additionalInfo": {
+          "description": "",
+          "layoutX": 1560,
+          "layoutY": 360
+        },
+        "type": "org.thingsboard.rule.engine.transform.TbTransformMsgNode",
+        "name": "Lệnh bật báo động ESP32",
+        "debugMode": false,
+        "singletonMode": false,
+        "configuration": {
+          "scriptLang": "JS",
+          "jsScript": "// Node ESP32 – lệnh RPC bật đèn/còi báo động khi vừa tạo Alarm xâm nhập\nreturn {msg: {method: 'set_alarm', params: true}, metadata: metadata, msgType: msgType};\n",
+          "tbelScript": "// Node ESP32 – lệnh RPC bật đèn/còi báo động khi vừa tạo Alarm xâm nhập\nreturn {msg: {method: 'set_alarm', params: true}, metadata: metadata, msgType: msgType};\n"
+        }
+      },
+      {
+        "additionalInfo": {
+          "description": "",
+          "layoutX": 1560,
+          "layoutY": 460
+        },
+        "type": "org.thingsboard.rule.engine.transform.TbTransformMsgNode",
+        "name": "Lệnh tắt báo động ESP32",
+        "debugMode": false,
+        "singletonMode": false,
+        "configuration": {
+          "scriptLang": "JS",
+          "jsScript": "// Node ESP32 – lệnh RPC tắt báo động khi Alarm được xoá (hết người / hết khung giờ cấm)\nreturn {msg: {method: 'set_alarm', params: false}, metadata: metadata, msgType: msgType};\n",
+          "tbelScript": "// Node ESP32 – lệnh RPC tắt báo động khi Alarm được xoá (hết người / hết khung giờ cấm)\nreturn {msg: {method: 'set_alarm', params: false}, metadata: metadata, msgType: msgType};\n"
+        }
+      },
+      {
+        "additionalInfo": {
+          "description": "",
+          "layoutX": 1860,
+          "layoutY": 410
+        },
+        "type": "org.thingsboard.rule.engine.transform.TbChangeOriginatorNode",
+        "name": "Chuyển sang ESP32_Node_01",
+        "debugMode": false,
+        "singletonMode": false,
+        "configuration": {
+          "originatorSource": "ENTITY",
+          "entityType": "DEVICE",
+          "entityNamePattern": "ESP32_Node_01",
+          "relationsQuery": {
+            "direction": "FROM",
+            "maxLevel": 1,
+            "filters": [
+              {
+                "relationType": "Contains",
+                "entityTypes": []
+              }
+            ],
+            "fetchLastLevelOnly": false
+          }
+        }
       }
     ],
     "connections": [
@@ -209,6 +268,31 @@
         "fromIndex": 6,
         "toIndex": 8,
         "type": "Created"
+      },
+      {
+        "fromIndex": 6,
+        "toIndex": 9,
+        "type": "Created"
+      },
+      {
+        "fromIndex": 7,
+        "toIndex": 10,
+        "type": "Cleared"
+      },
+      {
+        "fromIndex": 9,
+        "toIndex": 11,
+        "type": "Success"
+      },
+      {
+        "fromIndex": 10,
+        "toIndex": 11,
+        "type": "Success"
+      },
+      {
+        "fromIndex": 11,
+        "toIndex": 3,
+        "type": "Success"
       }
     ],
     "ruleChainConnections": null

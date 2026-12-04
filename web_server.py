@@ -33,6 +33,11 @@ class AIToggleRequest(BaseModel):
     active: bool | None = None
 
 
+class AlarmRequest(BaseModel):
+    status: bool | None = None
+    active: bool | None = None
+
+
 def _get_lan_ip() -> str:
     """Lấy địa chỉ IP LAN hiện tại của máy tính để hiển thị hướng dẫn truy cập."""
     try:
@@ -60,6 +65,8 @@ def create_web_app(
     get_frame_fn: Callable[[], np.ndarray | None],
     set_ai_status_fn: Callable[[bool], None],
     get_ai_status_fn: Callable[[], bool],
+    esp32_register_fn: Callable[[str, str | None], None] | None = None,
+    esp32_alarm_fn: Callable[[bool], bool] | None = None,
 ) -> FastAPI:
     """Khởi tạo ứng dụng FastAPI gắn với các callback của Gateway."""
     app = FastAPI(title="IoT Edge Gateway Local Webserver (T07)", version="1.0.0")
@@ -120,6 +127,8 @@ def create_web_app(
             "coreiot_port": cfg.coreiot_port,
             "gateway_name": cfg.gateway_name,
             "device_name": cfg.device_name,
+            "esp32_device_name": cfg.esp32_device_name,
+            "esp32_host": cfg.esp32_host,
             "conf_threshold": cfg.conf_threshold,
             "quarantine_frames": cfg.quarantine_frames,
             "causal_window_sec": cfg.causal_window_sec,
@@ -141,6 +150,29 @@ def create_web_app(
         set_ai_status_fn(target_status)
         actual = bool(get_ai_status_fn())
         return JSONResponse({"ok": True, "ai_active": actual})
+
+    # ── Node ESP32 ───────────────────────────────────────────────────────
+    @app.get("/api/esp32/register")
+    def api_esp32_register(ip: str, name: str | None = None):
+        """ESP32 gọi khi vừa kết nối router (internet_task, sau semaphore)."""
+        if esp32_register_fn is None:
+            return JSONResponse({"ok": False}, status_code=409)
+        esp32_register_fn(ip, name)
+        return JSONResponse({"ok": True, "gateway": config_manager.get().gateway_name})
+
+    @app.post("/api/esp32/alarm")
+    def api_esp32_alarm(payload: AlarmRequest | None = None):
+        if esp32_alarm_fn is None:
+            return JSONResponse({"ok": False, "error": "Chưa có Node ESP32"}, status_code=409)
+        current_alarm = bool(state_store.get_esp32().get("alarm_on", False))
+        if payload is not None and payload.active is not None:
+            target_alarm = bool(payload.active)
+        elif payload is not None and payload.status is not None:
+            target_alarm = bool(payload.status)
+        else:
+            target_alarm = not current_alarm
+        actual = bool(esp32_alarm_fn(target_alarm))
+        return JSONResponse({"ok": True, "alarm_on": actual})
 
     @app.get("/api/logs")
     def api_logs(limit: int = 100):

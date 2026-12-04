@@ -48,6 +48,11 @@ class GatewayConfig(BaseModel):
     webserver_host: str = Field(default="0.0.0.0", description="Host bind của Webserver T07")
     webserver_port: int = Field(default=8000, ge=1024, le=65535, description="Port của Webserver T07")
 
+    # ── Node ESP32 (YoloUNO) trong mạng LAN – Web Server trên thiết bị (T07) ──
+    esp32_enabled: bool = Field(default=True, description="Bật/tắt quản lý Node ESP32 trong mạng LAN")
+    esp32_host: str = Field(default="", description="IP của ESP32 trong LAN. Để trống: chờ ESP32 tự đăng ký")
+    esp32_device_name: str = Field(default="ESP32_Node_01", description="Tên thiết bị con ESP32 trên CoreIOT")
+
 
 class ConfigManager:
     """Quản lý đọc/ghi cấu hình thread-safe và thông báo cho các module khi thay đổi."""
@@ -74,6 +79,9 @@ class ConfigManager:
             "causal_window_sec": float(os.getenv("CAUSAL_WINDOW_SEC", "5.0")),
             "webserver_host": os.getenv("WEBSERVER_HOST", "0.0.0.0"),
             "webserver_port": int(os.getenv("WEBSERVER_PORT", "8000")),
+            "esp32_enabled": os.getenv("ESP32_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"},
+            "esp32_host": os.getenv("ESP32_HOST", ""),
+            "esp32_device_name": os.getenv("ESP32_DEVICE_NAME", "ESP32_Node_01"),
         }
 
         if self._json_path.exists():
