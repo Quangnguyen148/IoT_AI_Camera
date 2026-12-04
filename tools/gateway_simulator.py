@@ -16,9 +16,6 @@ Ví dụ:
 
     # Sau đó gửi 0 người để rule chain tự Clear Alarm
     python tools/gateway_simulator.py --token <ACCESS_TOKEN> --people 0 --fake-hour 23 --count 1
-
-    # Giả lập thêm Node ESP32 (ESP32_Node_01): đèn/còi báo động nhận RPC set_alarm
-    python tools/gateway_simulator.py --token <ACCESS_TOKEN> --esp32
 """
 
 from __future__ import annotations
@@ -77,11 +74,9 @@ def main() -> int:
     ap.add_argument("--fake-hour", type=int, default=None, help="Giả lập giờ VN của bản tin (0..23)")
     ap.add_argument("--interval", type=float, default=5.0, help="Chu kỳ gửi (giây) – Causal Window = 5s")
     ap.add_argument("--count", type=int, default=0, help="Số bản tin cần gửi (0 = chạy mãi)")
-    ap.add_argument("--esp32", action="store_true", help="Giả lập thêm thiết bị con ESP32_Node_01")
-    ap.add_argument("--esp32-name", default="ESP32_Node_01")
     args = ap.parse_args()
 
-    state = {"ai_on": True, "alarm_on": False}
+    state = {"ai_on": True}
     connected = threading.Event()
 
     if hasattr(mqtt, "CallbackAPIVersion"):
@@ -99,8 +94,6 @@ def main() -> int:
         if args.device_type:
             connect_msg["type"] = args.device_type
         c.publish("v1/gateway/connect", json.dumps(connect_msg), qos=1)
-        if args.esp32:
-            c.publish("v1/gateway/connect", json.dumps({"device": args.esp32_name}), qos=1)
         c.subscribe("v1/gateway/rpc", qos=1)
         print(f"✔ Đã kết nối {args.host}:{args.port} – đăng ký thiết bị con {connect_msg}")
         connected.set()
@@ -112,27 +105,13 @@ def main() -> int:
             return
         data = env.get("data", {})
         method, params, rid = data.get("method"), data.get("params"), data.get("id")
-        device = env.get("device", args.device)
-        if device == args.esp32_name:
-            if method == "set_alarm":
-                state["alarm_on"] = params in (True, "true", 1, "1", "on")
-                print("🚨 ESP32 BÁO ĐỘNG – LED1 nhấp nháy" if state["alarm_on"] else "✅ ESP32 tắt báo động")
-                publish_esp32(c)
-            result = state["alarm_on"]
-        else:
-            if method == "set_ai_status":
-                state["ai_on"] = params in (True, "true", 1, "1", "on")
-            result = state["ai_on"]
-        print(f"⇣ RPC [{device}] {method}({params}) id={rid} -> trả lời {result}")
+        if method == "set_ai_status":
+            state["ai_on"] = params in (True, "true", 1, "1", "on")
+        result = state["ai_on"]
+        print(f"⇣ RPC {method}({params}) id={rid} -> trả lời {result}")
         if rid is not None:
             c.publish("v1/gateway/rpc", json.dumps({"device": env.get("device", args.device),
                                                     "id": rid, "data": result}), qos=1)
-
-    def publish_esp32(c):
-        values = {"alarm_on": state["alarm_on"]}
-        c.publish("v1/gateway/telemetry", json.dumps(
-            {args.esp32_name: [{"ts": int(time.time() * 1000), "values": values}]}), qos=1)
-        print(f"⇡ Telemetry [{args.esp32_name}] {json.dumps(values)}")
 
     client.on_connect = on_connect
     client.on_message = on_message
@@ -153,8 +132,6 @@ def main() -> int:
             client.publish("v1/gateway/telemetry", json.dumps(payload, ensure_ascii=False), qos=1)
             hour = datetime.fromtimestamp(ts / 1000, VN_TZ).strftime("%H:%M")
             print(f"⇡ Telemetry [{hour} VN] {json.dumps(payload[args.device][0]['values'], ensure_ascii=False)}")
-            if args.esp32:
-                publish_esp32(client)
             sent += 1
             if args.count and sent >= args.count:
                 break
@@ -164,8 +141,6 @@ def main() -> int:
         pass
     finally:
         client.publish("v1/gateway/disconnect", json.dumps({"device": args.device}), qos=1)
-        if args.esp32:
-            client.publish("v1/gateway/disconnect", json.dumps({"device": args.esp32_name}), qos=1)
         time.sleep(0.5)
         client.loop_stop()
         client.disconnect()

@@ -23,7 +23,6 @@ import uuid
 
 GATEWAY_NAME = "BTL_PC_GATEWAY"
 DEVICE_NAME = "Camera_AI_01"
-ESP32_NAME = "ESP32_Node_01"
 DEVICE_PROFILE_NAME = "Camera_AI"
 RULE_CHAIN_NAME = "BTL Camera AI Security"
 DASHBOARD_TITLE = "BTL IoT – Giám sát Camera AI"
@@ -105,14 +104,6 @@ metadata.alarm_type = String(msg.type || '');
 metadata.alarm_severity = String(msg.severity || '');
 metadata.hour_vn = String(d.hour_vn !== undefined ? d.hour_vn : '');
 return {msg: msg, metadata: metadata, msgType: msgType};
-"""
-
-ALARM_ON_JS = """// Node ESP32 – lệnh RPC bật đèn/còi báo động khi vừa tạo Alarm xâm nhập
-return {msg: {method: 'set_alarm', params: true}, metadata: metadata, msgType: msgType};
-"""
-
-ALARM_OFF_JS = """// Node ESP32 – lệnh RPC tắt báo động khi Alarm được xoá (hết người / hết khung giờ cấm)
-return {msg: {method: 'set_alarm', params: false}, metadata: metadata, msgType: msgType};
 """
 
 NOTIFICATION_SUBJECT = "🚨 Xâm nhập ngoài giờ – ${deviceName}"
@@ -237,36 +228,6 @@ def build_rule_chain_nodes(
         ),
     ]
 
-    # 9, 10, 11 – Node ESP32: bật/tắt báo động theo Alarm, dùng lại node RPC số 3
-    nodes += [
-        node(
-            "org.thingsboard.rule.engine.transform.TbTransformMsgNode",
-            "Lệnh bật báo động ESP32",
-            1560, 360, _js_node(ALARM_ON_JS),
-        ),
-        node(
-            "org.thingsboard.rule.engine.transform.TbTransformMsgNode",
-            "Lệnh tắt báo động ESP32",
-            1560, 460, _js_node(ALARM_OFF_JS),
-        ),
-        node(
-            "org.thingsboard.rule.engine.transform.TbChangeOriginatorNode",
-            f"Chuyển sang {ESP32_NAME}",
-            1860, 410,
-            {
-                "originatorSource": "ENTITY",
-                "entityType": "DEVICE",
-                "entityNamePattern": ESP32_NAME,
-                "relationsQuery": {
-                    "direction": "FROM",
-                    "maxLevel": 1,
-                    "filters": [{"relationType": "Contains", "entityTypes": []}],
-                    "fetchLastLevelOnly": False,
-                },
-            },
-        ),
-    ]
-
     connections = [
         {"fromIndex": 0, "toIndex": 1, "type": "Post telemetry"},
         {"fromIndex": 0, "toIndex": 2, "type": "Post attributes"},
@@ -276,11 +237,6 @@ def build_rule_chain_nodes(
         {"fromIndex": 5, "toIndex": 6, "type": "True"},
         {"fromIndex": 5, "toIndex": 7, "type": "False"},
         {"fromIndex": 6, "toIndex": 8, "type": "Created"},
-        {"fromIndex": 6, "toIndex": 9, "type": "Created"},
-        {"fromIndex": 7, "toIndex": 10, "type": "Cleared"},
-        {"fromIndex": 9, "toIndex": 11, "type": "Success"},
-        {"fromIndex": 10, "toIndex": 11, "type": "Success"},
-        {"fromIndex": 11, "toIndex": 3, "type": "Success"},
     ]
 
     if notification_template_id and notification_target_ids:
@@ -310,8 +266,7 @@ def build_rule_chain_export(
         "ruleChain": {
             "additionalInfo": {
                 "description": (
-                    "BTL IoT – TV3. T12: tạo cảnh báo khi people_count > 0 trong khung giờ cấm, "
-                    "đồng thời RPC set_alarm bật đèn/còi trên Node ESP32 (ESP32_Node_01); "
+                    "BTL IoT – TV3. T12: tạo cảnh báo khi people_count > 0 trong khung giờ cấm; "
                     "T13: gửi notification (chuông đỏ). Gán làm Default rule chain của "
                     f"Device profile '{DEVICE_PROFILE_NAME}'."
                 )

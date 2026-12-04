@@ -32,8 +32,6 @@ def main() -> None:
         "2_create_alarm_details.js": t.CREATE_ALARM_DETAILS_JS,
         "3_clear_alarm_details.js": t.CLEAR_ALARM_DETAILS_JS,
         "4_transform_thong_bao.js": t.NOTIFY_TRANSFORM_JS,
-        "6_bat_bao_dong_esp32.js": t.ALARM_ON_JS,
-        "7_tat_bao_dong_esp32.js": t.ALARM_OFF_JS,
     }
     for name, code in scripts.items():
         p = OUT / "scripts" / name

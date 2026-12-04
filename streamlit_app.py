@@ -70,20 +70,6 @@ def send_ai_toggle(target_status: bool) -> bool:
         return False
 
 
-def send_alarm(target_status: bool) -> bool:
-    try:
-        res = requests.post(
-            f"{API_BASE_URL}/api/esp32/alarm",
-            json={"status": target_status},
-            timeout=4.0,
-        )
-        res.raise_for_status()
-        return True
-    except Exception as exc:
-        st.error(f"Không gửi được lệnh báo động tới ESP32: {exc}")
-        return False
-
-
 def on_ai_toggle_change() -> None:
     """Callback chỉ chạy khi người dùng thực sự click vào nút toggle."""
     target_status = st.session_state.ai_toggle
@@ -176,37 +162,6 @@ with col4:
         value="ONLINE" if mqtt_connected else "OFFLINE",
         delta=f"Đã gửi {status.get('total_published', 0)} bản tin",
     )
-
-# ── Node ESP32 (YoloUNO) trong mạng LAN ─────────────────────────────────
-esp32: dict = status.get("esp32") or {}
-if esp32.get("enabled"):
-    st.subheader("Node ESP32 (YoloUNO) – báo động tại chỗ")
-    e1, e2, e3 = st.columns(3)
-    alarm_on = bool(esp32.get("alarm_on"))
-    with e1:
-        st.metric(
-            label=f"Kết nối LAN ({esp32.get('host') or 'chưa có IP'})",
-            value="ONLINE" if esp32.get("connected") else "OFFLINE",
-            delta=esp32.get("message", ""),
-            delta_color="off",
-        )
-        if esp32.get("web_url"):
-            st.markdown(f"[Mở Web Server trên ESP32]({esp32['web_url']})")
-    with e2:
-        st.metric(label="Đèn/còi báo động", value="ĐANG BÁO ĐỘNG" if alarm_on else "TẮT")
-    with e3:
-        new_alarm = st.toggle(
-            "Báo động ESP32",
-            value=alarm_on,
-            disabled=not (backend_online and esp32.get("connected")),
-            help="Đồng bộ với RPC set_alarm từ CoreIOT (RuleChain tự bật khi có Alarm xâm nhập).",
-        )
-        if backend_online and esp32.get("connected") and new_alarm != alarm_on:
-            if send_alarm(new_alarm):
-                st.rerun()
-        st.caption(f"Cập nhật: {esp32.get('last_update', '—')}")
-    if alarm_on:
-        st.error("🚨 ESP32 ĐANG BÁO ĐỘNG – tắt trên Web Server của ESP32, tại đây hoặc trên CoreIOT.")
 
 # ── Khung hiển thị cảnh báo LLM mới nhất ─────────────────────────────────
 if anomaly_detected and llm_alert:
