@@ -50,6 +50,7 @@ class FakeESP32:
             "mode": "STA",
         }
         self.requests: list[tuple[str, dict]] = []
+        self.local_trigger = False  # mô phỏng handleUpdate() của firmware (báo động theo sườn anomaly)
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -72,6 +73,12 @@ class FakeESP32:
                         fake.state["qframes"] = int(q["qframes"])
                     if "window" in q:
                         fake.state["window"] = float(q["window"])
+                    trigger = fake.state["ai"] and fake.state["anomaly"] and fake.state["people"] >= 1
+                    if trigger and not fake.local_trigger and not fake.state["alarm"]:
+                        fake.state["alarm"] = True
+                    elif not trigger and fake.local_trigger and fake.state["alarm"]:
+                        fake.state["alarm"] = False
+                    fake.local_trigger = trigger
                 elif u.path != "/status":
                     self.send_response(404)
                     self.end_headers()
@@ -308,6 +315,33 @@ class TestESP32Node(unittest.TestCase):
         self.rpc(name, 31, "set_alarm_enabled", True)
         self.assertTrue(self.esp.state["alarm"], "Đang có anomaly=1 trước camera thì bật alarm_enabled phải bật đèn ngay")
         self.assertTrue(wait_for(lambda: self.esp.state["anomaly"] is True))
+
+
+class TestFirmwareLocalAlarm(TestESP32Node):
+    """Lỗi cũ: firmware tự bật báo động khi people >= 2, kể cả khi chức năng báo động đang TẮT,
+    và bật lại ngay sau khi người dùng tắt tại chỗ."""
+
+    def test_disabled_alarm_is_not_triggered_by_people(self) -> None:
+        self.node.register(self.esp.host)
+        self.assertTrue(wait_for(lambda: self.node.is_online))
+        self.node.set_alarm_enabled(False, sync_cloud=False)
+        self.node.push_ai(3, True, True)
+        self.assertTrue(wait_for(lambda: self.esp.state["people"] == 3))
+        time.sleep(0.6)
+        self.assertFalse(self.esp.state["alarm"], "Chức năng báo động TẮT thì ESP32 không được kêu")
+
+    def test_user_ack_is_not_overridden_by_next_update(self) -> None:
+        self.node.register(self.esp.host)
+        self.assertTrue(wait_for(lambda: self.node.is_online))
+        self.node.push_ai(2, True, True)
+        self.assertTrue(wait_for(lambda: self.esp.state["alarm"]))
+        # Người dùng bấm "Tắt báo động" trên web ESP32
+        self.esp.state["alarm"] = False
+        self.esp.state["ack_count"] += 1
+        time.sleep(0.5)
+        self.node.push_ai(2, True, True)   # chu kỳ AI kế tiếp, vẫn còn người
+        time.sleep(0.6)
+        self.assertFalse(self.esp.state["alarm"], "Không được bật lại báo động người dùng vừa tắt")
 
 
 class TestESP32Mock(unittest.TestCase):

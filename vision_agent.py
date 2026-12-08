@@ -333,6 +333,7 @@ class VisionAgent:
 
         # --- Frame mới nhất cho Webserver T07 (thread‑safe) ---
         self._latest_frame: np.ndarray | None = None
+        self._frame_seq: int = 0  # tăng mỗi khi luồng đọc camera nhận được frame mới
 
         # --- YOLO model (lazy load) ---
         self._model = None
@@ -484,6 +485,7 @@ class VisionAgent:
                     continue
                 with self._lock:
                     self._latest_frame = raw_frame
+                    self._frame_seq += 1
 
         reader_thread = threading.Thread(
             target=_camera_reader_loop,
@@ -496,11 +498,17 @@ class VisionAgent:
             window_start: float = time.monotonic()
             max_confirmed_in_window: int = 0  # Đỉnh số người xác nhận trong cửa sổ 5s
 
+            last_seq = -1
             while True:
-                frame = self.get_latest_frame()
-                if frame is None:
-                    time.sleep(0.03)
+                # Chỉ xử lý frame MỚI: nếu YOLO chạy nhanh hơn camera, không đếm trùng
+                # một frame nhiều lần vào Quarantine (giữ đúng ý nghĩa "N frame liên tiếp").
+                with self._lock:
+                    seq = self._frame_seq
+                    frame = self._latest_frame.copy() if self._latest_frame is not None else None
+                if frame is None or seq == last_seq:
+                    time.sleep(0.01)
                     continue
+                last_seq = seq
 
                 # ── Kiểm tra trạng thái active ──
                 if not self.is_active:

@@ -267,22 +267,24 @@ void handleToggle()
 // Gateway đẩy kết quả AI: /update?people=2&anomaly=1&ai=1
 void handleUpdate()
 {
- if (server.hasArg("people"))
-  {
+  if (server.hasArg("people"))
     ai_people = server.arg("people").toInt();
-    if (ai_people >= 2)
-    {
-      if (!alarm_on) setAlarm(true, false);
-    }
-    else
-    {
-      if (alarm_on) setAlarm(false, false);
-    }
-  }
   if (server.hasArg("anomaly"))
     ai_anomaly = argIsTrue(server.arg("anomaly"));
   if (server.hasArg("ai"))
     ai_enabled = argIsTrue(server.arg("ai"));
+
+  // Báo động tại chỗ theo kết quả AI. Gateway gửi anomaly=0 khi chức năng báo động đang TẮT,
+  // nên chỉ dựa vào anomaly (không dựa riêng people) để tôn trọng công tắc alarm_enabled.
+  // Chỉ phản ứng ở SƯỜN thay đổi: không bật lại báo động mà người dùng vừa tắt tại chỗ,
+  // và không tắt báo động do RuleChain CoreIOT bật khi số người chưa đạt ngưỡng cục bộ.
+  static bool local_trigger = false;
+  bool trigger = ai_enabled && ai_anomaly && ai_people >= ALARM_MIN_PEOPLE;
+  if (trigger && !local_trigger && !alarm_on)
+    setAlarm(true, false);
+  else if (!trigger && local_trigger && alarm_on)
+    setAlarm(false, false);
+  local_trigger = trigger;
   if (server.hasArg("conf"))
   {
     float c = server.arg("conf").toFloat();
