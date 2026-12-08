@@ -60,7 +60,8 @@ class CoreIOTGatewayClient:
         self._client: mqtt.Client | None = None
         self._connected = False
         self._last_published_ai_status: bool | None = None
-        # Thiết bị con phụ (Node ESP32...): name -> {"rpc": handler(method, params), "online": bool}
+        self._last_published_alarm_enabled: dict[str, bool] = {}
+        # Thiết bị con phụ (Node ESP32...): name -> {"rpc": handler, "online": bool, "get_alarm_enabled": fn}
         self._extra_devices: dict[str, dict] = {}
 
     @property
@@ -75,6 +76,7 @@ class CoreIOTGatewayClient:
         with self._lock:
             cfg = self._config
             self._last_published_ai_status = None
+            self._last_published_alarm_enabled.clear()
 
             if not cfg.gateway_access_token or cfg.gateway_access_token.startswith("YOUR_"):
                 msg = "Chưa cấu hình GATEWAY_ACCESS_TOKEN (chạy chế độ Offline Local)."
@@ -163,23 +165,40 @@ class CoreIOTGatewayClient:
 
     # ── Thiết bị con phụ (Node ESP32) ───────────────────────────────────
 
-    def register_device(self, device_name: str, rpc_handler: Callable[[str, object], object]) -> None:
-        """Đăng ký thiết bị con phụ cùng hàm xử lý RPC của nó."""
+    def register_device(
+        self,
+        device_name: str,
+        rpc_handler: Callable[[str, object], object],
+        get_alarm_enabled: Callable[[], bool] | None = None,
+    ) -> None:
+        """Đăng ký thiết bị con phụ cùng hàm xử lý RPC và callback đọc trạng thái alarm_enabled."""
         with self._lock:
-            self._extra_devices[device_name] = {"rpc": rpc_handler, "online": False}
+            self._extra_devices[device_name] = {
+                "rpc": rpc_handler,
+                "online": False,
+                "get_alarm_enabled": get_alarm_enabled,
+            }
 
     def set_device_online(self, device_name: str, online: bool) -> None:
         """Báo CoreIOT thiết bị con online/offline (khi Node ESP32 vào/ra mạng LAN)."""
+        getter_fn = None
         with self._lock:
             dev = self._extra_devices.get(device_name)
             if dev is None:
                 return
             dev["online"] = bool(online)
+            if online and callable(dev.get("get_alarm_enabled")):
+                getter_fn = dev["get_alarm_enabled"]
             client, connected = self._client, self._connected
         if client is not None and connected:
             topic = self.TOPIC_CONNECT if online else self.TOPIC_DISCONNECT
             client.publish(topic, json.dumps({"device": device_name}), qos=1)
             logger.info("Thiết bị con '%s' -> %s", device_name, "ONLINE" if online else "OFFLINE")
+            if online and getter_fn is not None:
+                try:
+                    self.publish_alarm_enabled(device_name, bool(getter_fn()), force=True)
+                except Exception as exc:
+                    logger.error("Lỗi đồng bộ alarm_enabled khi %s online: %s", device_name, exc)
 
     def publish_device_telemetry(self, device_name: str, values: dict) -> dict:
         """Đẩy telemetry của thiết bị con phụ lên v1/gateway/telemetry (cùng định dạng Gateway API)."""
@@ -229,9 +248,21 @@ class CoreIOTGatewayClient:
             client.subscribe([(self.TOPIC_RPC, 1), (self.TOPIC_DEVICE_RPC_REQUEST, 1)])
             logger.info("Đã subscribe topics RPC: %s và %s", self.TOPIC_RPC, self.TOPIC_DEVICE_RPC_REQUEST)
 
-            # 3. Đồng bộ trạng thái AI hiện tại lên CoreIOT ngay khi vừa kết nối (force=True)
+            # 3. Đồng bộ trạng thái AI và alarm_enabled hiện tại lên CoreIOT ngay khi vừa kết nối (force=True)
             current_ai = bool(self._on_get_ai_status())
             self.publish_ai_status(current_ai, force=True)
+
+            with self._lock:
+                extra_alarm_getters = [
+                    (n, d["get_alarm_enabled"])
+                    for n, d in self._extra_devices.items()
+                    if callable(d.get("get_alarm_enabled"))
+                ]
+            for extra_name, getter_fn in extra_alarm_getters:
+                try:
+                    self.publish_alarm_enabled(extra_name, bool(getter_fn()), force=True)
+                except Exception as exc:
+                    logger.error("Lỗi đồng bộ khởi tạo alarm_enabled cho %s: %s", extra_name, exc)
         else:
             err = f"CoreIOT từ chối kết nối (rc={rc}) – Kiểm tra Access Token!"
             logger.error(err)
@@ -347,7 +378,17 @@ class CoreIOTGatewayClient:
             if normalized in {"false", "0", "off", "no", "inactive", "disabled"}:
                 return False
         if isinstance(params, dict):
-            for key in ("status", "value", "enabled", "state", "ai_active", "ai_status", "active", "params"):
+            for key in (
+                "status",
+                "value",
+                "enabled",
+                "alarm_enabled",
+                "state",
+                "ai_active",
+                "ai_status",
+                "active",
+                "params",
+            ):
                 if key in params:
                     return CoreIOTGatewayClient._parse_bool_param(params[key])
         return False
@@ -467,6 +508,33 @@ class CoreIOTGatewayClient:
             logger.info("Đã đồng bộ Telemetry tức thời trạng thái AI lên %s", self.TOPIC_TELEMETRY)
         except Exception as exc:
             logger.error("Lỗi khi đồng bộ trạng thái AI lên CoreIOT: %s", exc)
+
+    def publish_alarm_enabled(self, device_name: str, enabled: bool, force: bool = False) -> None:
+        """Đồng bộ trạng thái chức năng báo động (alarm_enabled) của ESP32 lên v1/gateway/attributes (chặn echo)."""
+        enabled_bool = bool(enabled)
+        with self._lock:
+            client = self._client
+            connected = self._connected
+            if not force and self._last_published_alarm_enabled.get(device_name) == enabled_bool:
+                logger.debug(
+                    "Trạng thái alarm_enabled của %s đã được đồng bộ (%s) – bỏ qua publish lặp.",
+                    device_name,
+                    enabled_bool,
+                )
+                return
+            self._last_published_alarm_enabled[device_name] = enabled_bool
+
+        if client is None or not connected:
+            logger.debug("Gateway đang Offline, chưa thể đồng bộ alarm_enabled lên Cloud.")
+            return
+
+        try:
+            attr_envelope = {device_name: {"alarm_enabled": enabled_bool}}
+            attr_json = json.dumps(attr_envelope, ensure_ascii=False)
+            client.publish(self.TOPIC_ATTRIBUTES, attr_json, qos=1)
+            logger.info("Đã đồng bộ Client Attribute alarm_enabled lên %s: %s", self.TOPIC_ATTRIBUTES, attr_json)
+        except Exception as exc:
+            logger.error("Lỗi khi đồng bộ alarm_enabled lên CoreIOT: %s", exc)
 
     def build_gateway_telemetry(self, ai_payload: dict) -> tuple[dict, dict]:
         """Xác thực AIPayloadSchema và bọc vào cấu trúc JSON chuẩn của CoreIOT Gateway."""

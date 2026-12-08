@@ -42,7 +42,7 @@ class GatewayConfig(BaseModel):
     camera_index: int = Field(default=0, ge=0, description="Chỉ số Webcam")
 
     conf_threshold: float = Field(default=0.6, ge=0.05, le=0.99, description="Ngưỡng confidence Quarantine")
-    quarantine_frames: int = Field(default=15, ge=1, le=120, description="Số frame liên tục xác nhận")
+    quarantine_frames: int = Field(default=15, ge=1, le=300, description="Số frame liên tục xác nhận")
     causal_window_sec: float = Field(default=5.0, ge=1.0, le=60.0, description="Chu kỳ Causal Window (giây)")
 
     webserver_host: str = Field(default="0.0.0.0", description="Host bind của Webserver T07")
@@ -64,6 +64,7 @@ class ConfigManager:
         self._config = self._load_initial()
 
     def _load_initial(self) -> GatewayConfig:
+        env_esp32_host = os.getenv("ESP32_HOST", "").strip()
         raw: dict = {
             "coreiot_host": os.getenv("COREIOT_HOST", "app.coreiot.io"),
             "coreiot_port": int(os.getenv("COREIOT_PORT", "1883")),
@@ -80,13 +81,16 @@ class ConfigManager:
             "webserver_host": os.getenv("WEBSERVER_HOST", "0.0.0.0"),
             "webserver_port": int(os.getenv("WEBSERVER_PORT", "8000")),
             "esp32_enabled": os.getenv("ESP32_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"},
-            "esp32_host": os.getenv("ESP32_HOST", ""),
+            "esp32_host": env_esp32_host,
             "esp32_device_name": os.getenv("ESP32_DEVICE_NAME", "ESP32_Node_01"),
         }
 
         if self._json_path.exists():
             try:
                 saved = json.loads(self._json_path.read_text(encoding="utf-8"))
+                # Không khôi phục IP tĩnh cũ từ gateway_config.json nếu ESP32_HOST trong .env đang để trống (hỗ trợ đổi Hotspot động)
+                if not env_esp32_host:
+                    saved.pop("esp32_host", None)
                 raw.update({k: v for k, v in saved.items() if v is not None})
             except Exception:
                 pass

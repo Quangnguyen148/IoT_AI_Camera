@@ -20,4 +20,7 @@ volatile uint32_t ack_count = 0;
 volatile int ai_people = 0;
 volatile bool ai_anomaly = false;
 volatile bool ai_enabled = true;
+float ai_conf = 0.6f;
+int ai_qframes = 15;
+float ai_window = 5.0f;
 volatile uint32_t last_gateway_ms = 0;

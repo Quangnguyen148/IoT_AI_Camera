@@ -60,6 +60,7 @@ class ESP32Node:
         device_name: str = "ESP32_Node_01",
         on_telemetry: Callable[[dict], None] | None = None,
         on_link_change: Callable[[bool], None] | None = None,
+        on_alarm_enabled_change: Callable[[bool], None] | None = None,
         state_store=None,
         mock: bool = False,
         http_get: Callable[[str, float], dict] | None = None,
@@ -68,6 +69,7 @@ class ESP32Node:
         self._host = host.strip()
         self._on_telemetry = on_telemetry or (lambda values: None)
         self._on_link_change = on_link_change or (lambda online: None)
+        self._on_alarm_enabled_change = on_alarm_enabled_change or (lambda enabled: None)
         self._store = state_store
         self._mock = mock
         self._http_get = http_get or self._default_http_get
@@ -78,8 +80,11 @@ class ESP32Node:
         self._thread: threading.Thread | None = None
         self._online = False
         self._fails = 0
+        self._alarm_enabled = True
         self._alarm_on = False
+        self._desired_alarm: bool = False
         self._ack_count: int | None = None
+        self._last_ai_raw: dict | None = None
         self._pending_ai: dict | None = None
 
     # ── Vòng đời ─────────────────────────────────────────────────────────
@@ -88,7 +93,8 @@ class ESP32Node:
             enabled=True,
             host="MOCK" if self._mock else self._host,
             web_url=self.web_url,
-            message="Chờ ESP32 đăng ký..." if not self._host and not self._mock else "Đang kết nối...",
+            message="Chưa kết nối",
+            alarm_enabled=self.get_alarm_enabled(),
         )
         self._thread = threading.Thread(target=self._loop, name="ESP32-Node", daemon=True)
         self._thread.start()
@@ -109,7 +115,7 @@ class ESP32Node:
     @property
     def web_url(self) -> str:
         host = self.host
-        return f"http://{host}/" if host else ""
+        return f"http://{host}/" if host and host != "MOCK" else ""
 
     @property
     def is_online(self) -> bool:
@@ -119,6 +125,54 @@ class ESP32Node:
     def get_alarm(self) -> bool:
         with self._lock:
             return self._alarm_on
+
+    def get_alarm_enabled(self) -> bool:
+        with self._lock:
+            return self._alarm_enabled
+
+    def set_alarm_enabled(self, enabled: bool, sync_cloud: bool = True) -> bool:
+        """Bật/tắt chức năng báo động ở tầng Gateway.
+
+        - Khi chuyển sang False: tắt đèn ngay lập tức và đẩy lại /update với anomaly=0.
+        - Khi chuyển sang True: nếu đang có cảnh báo hoạt động (_desired_alarm hoặc anomaly=1), bật đèn ngay.
+        """
+        new_enabled = bool(enabled)
+        with self._lock:
+            current_enabled = self._alarm_enabled
+            if new_enabled == current_enabled:
+                logger.debug("Trạng thái alarm_enabled của %s không đổi (%s) – bỏ qua.", self.device_name, new_enabled)
+                return current_enabled
+            self._alarm_enabled = new_enabled
+            should_alarm = self._desired_alarm or bool((self._last_ai_raw or {}).get("anomaly", 0))
+            has_raw_ai = self._last_ai_raw is not None
+            if has_raw_ai:
+                self._pending_ai = dict(self._last_ai_raw)
+
+        self._update_store(alarm_enabled=new_enabled)
+        logger.info(
+            "Chức năng báo động %s -> %s",
+            self.device_name,
+            "BẬT (ENABLED)" if new_enabled else "TẮT (DISABLED)",
+        )
+
+        if not new_enabled:
+            if self._mock or self.host:
+                self.set_alarm(False, update_desired=False)
+            if has_raw_ai:
+                self._wake.set()
+        else:
+            if should_alarm and (self._mock or self.host):
+                self.set_alarm(True, update_desired=False)
+            if has_raw_ai:
+                self._wake.set()
+
+        if sync_cloud:
+            try:
+                self._on_alarm_enabled_change(new_enabled)
+            except Exception as exc:
+                logger.error("Lỗi đồng bộ alarm_enabled lên Cloud: %s", exc)
+
+        return self.get_alarm_enabled()
 
     # ── ESP32 đăng ký (gọi từ web_server /api/esp32/register) ─────────────
     def register(self, ip: str, name: str | None = None) -> bool:
@@ -147,32 +201,70 @@ class ESP32Node:
             return self.set_alarm(parse_bool(params))
         if method == "get_alarm":
             return self.get_alarm()
+        if method == "set_alarm_enabled":
+            return self.set_alarm_enabled(parse_bool(params), sync_cloud=True)
+        if method == "get_alarm_enabled":
+            return self.get_alarm_enabled()
         logger.warning("RPC không hỗ trợ cho %s: %s", self.device_name, method)
         return self.get_alarm()
 
-    def set_alarm(self, on: bool) -> bool:
-        """Gửi lệnh bật/tắt báo động xuống ESP32. Trả về trạng thái thực tế sau lệnh."""
+    def set_alarm(self, on: bool, *, update_desired: bool = True) -> bool:
+        """Gửi lệnh bật/tắt báo động xuống ESP32 (luôn ghi nhận _desired_alarm, chặn bật khi alarm_enabled=False)."""
         on = bool(on)
+        with self._lock:
+            if update_desired:
+                self._desired_alarm = on
+            alarm_enabled = self._alarm_enabled
+
+        if on and not alarm_enabled:
+            logger.info(
+                "Chặn lệnh bật báo động cho %s vì chức năng báo động đang TẮT (alarm_enabled=False).",
+                self.device_name,
+            )
+            return self.get_alarm()
+
         if self._mock:
             self._apply_status({"alarm": on, "ack_count": self._ack_count or 0})
             logger.info("[MOCK] Báo động ESP32 -> %s", "BẬT" if on else "TẮT")
             return on
+
+        if not self.host:
+            if on:
+                logger.warning("Không gửi được lệnh báo động tới ESP32 (chưa có IP)")
+            return self.get_alarm()
+
         status = self._request("/alarm", {"state": "on" if on else "off", "src": "gateway"})
         if status is None:
-            logger.warning("Không gửi được lệnh báo động tới ESP32 (%s)", self.host or "chưa có IP")
+            logger.warning("Không gửi được lệnh báo động tới ESP32 (%s)", self.host)
             return self.get_alarm()
         self._apply_status(status)
         return self.get_alarm()
 
     # ── Dữ liệu AI để ESP32 hiển thị ─────────────────────────────────────
-    def push_ai(self, people_count: int, anomaly: bool, ai_enabled: bool) -> None:
-        """Ghi nhận kết quả AI mới nhất; luồng nền sẽ gửi xuống ESP32 ở lần hỏi vòng kế tiếp."""
+    def push_ai(
+        self,
+        people_count: int,
+        anomaly: bool,
+        ai_enabled: bool,
+        conf: float | None = None,
+        qframes: int | None = None,
+        window: float | None = None,
+    ) -> None:
+        """Lưu bản sao thô kết quả & ngưỡng AI; luồng nền sẽ kiểm tra alarm_enabled khi đẩy /update."""
+        raw_payload: dict[str, int | float] = {
+            "people": int(people_count),
+            "anomaly": 1 if anomaly else 0,
+            "ai": 1 if ai_enabled else 0,
+        }
+        if conf is not None:
+            raw_payload["conf"] = round(float(conf), 4)
+        if qframes is not None:
+            raw_payload["qframes"] = int(qframes)
+        if window is not None:
+            raw_payload["window"] = round(float(window), 2)
         with self._lock:
-            self._pending_ai = {
-                "people": int(people_count),
-                "anomaly": 1 if anomaly else 0,
-                "ai": 1 if ai_enabled else 0,
-            }
+            self._last_ai_raw = dict(raw_payload)
+            self._pending_ai = dict(raw_payload)
         self._wake.set()
 
     # ── Luồng nền ────────────────────────────────────────────────────────
@@ -191,23 +283,45 @@ class ESP32Node:
         if not self.host:
             return
         with self._lock:
-            ai, self._pending_ai = self._pending_ai, None
-        if ai is not None:
-            status = self._request("/update", ai)
+            ai_raw, self._pending_ai = self._pending_ai, None
+            alarm_enabled = self._alarm_enabled
+        if ai_raw is not None:
+            send_ai = dict(ai_raw)
+            raw_anomaly = bool(send_ai.get("anomaly", 0))
+            send_ai["anomaly"] = 1 if (raw_anomaly and alarm_enabled) else 0
+            status = self._request("/update", send_ai)
         else:
             status = self._request("/status", {"src": "gateway"})
         if status is None:
             with self._lock:
                 self._fails += 1
                 fails = self._fails
-                if ai is not None and self._pending_ai is None:
-                    self._pending_ai = ai   # gửi lại lần sau
+                if ai_raw is not None and self._pending_ai is None:
+                    self._pending_ai = ai_raw   # giữ bản thô để gửi lại lần sau
             if fails >= self.OFFLINE_AFTER_FAILS:
-                self._set_online(False, f"Không liên lạc được {self.host}")
+                self._set_online(False, "Chưa kết nối")
             return
         with self._lock:
             self._fails = 0
-        self._set_online(True, f"Đã kết nối {self.host}")
+            prev_ack = self._ack_count
+            desired_alarm = self._desired_alarm
+        self._set_online(True, "Đã kết nối")
+        ack_val = status.get("ack_count")
+        user_acked = prev_ack is not None and isinstance(ack_val, int) and ack_val > prev_ack
+        if not self.get_alarm_enabled() and bool(status.get("alarm", False)):
+            off_status = self._request("/alarm", {"state": "off", "src": "gateway"})
+            if off_status is not None:
+                status = off_status
+        elif (
+            ai_raw is not None
+            and self.get_alarm_enabled()
+            and desired_alarm
+            and not bool(status.get("alarm", False))
+            and not user_acked
+        ):
+            on_status = self._request("/alarm", {"state": "on", "src": "gateway"})
+            if on_status is not None:
+                status = on_status
         self._apply_status(status)
 
     def _apply_status(self, status: dict) -> None:
@@ -219,6 +333,7 @@ class ESP32Node:
             if isinstance(ack, int):
                 if self._ack_count is not None and ack > self._ack_count:
                     acked = True
+                    self._desired_alarm = False
                 self._ack_count = ack
         values = {"alarm_on": alarm}
         if acked:

@@ -45,6 +45,7 @@ class StateStore:
             "host": "",
             "web_url": "",
             "message": "Chưa có ESP32",
+            "alarm_enabled": True,
             "alarm_on": False,
             "last_update": "Chưa có",
         }
@@ -113,10 +114,10 @@ class StateStore:
             self._mqtt_status_msg = message or ("Đã kết nối" if connected else "Mất kết nối")
 
     def update_esp32(self, **fields) -> None:
-        """Cập nhật trạng thái node ESP32 (báo động, kết nối LAN)."""
+        """Cập nhật trạng thái node ESP32 (báo động, chức năng báo động, kết nối LAN)."""
         with self._lock:
             self._esp32.update(fields)
-            if "alarm_on" in fields:
+            if "alarm_on" in fields or "alarm_enabled" in fields:
                 self._esp32["last_update"] = _now_iso()
 
     def get_esp32(self) -> dict:
@@ -192,10 +193,29 @@ class StateStore:
             )
             conn.commit()
 
+    def log_rpc(
+        self,
+        device: str,
+        method: str,
+        params: object = None,
+        status: object = "OK",
+        request_id: str | int = "LOCAL",
+    ) -> None:
+        """Ghi nhật ký điều khiển (từ Local UI hoặc CoreIOT RPC) vào bảng rpc_logs."""
+        self.record_rpc(
+            request_id=request_id,
+            device_name=device,
+            method=method,
+            params=params,
+            response_payload=status,
+        )
+
     def get_snapshot(self) -> dict:
         with self._lock:
             return {
                 "ai_active": self._ai_active,
+                "alarm_enabled": bool(self._esp32.get("alarm_enabled", True)),
+                "alarm_on": bool(self._esp32.get("alarm_on", False)),
                 "mqtt_connected": self._mqtt_connected,
                 "mqtt_status_msg": self._mqtt_status_msg,
                 "latest_telemetry": dict(self._latest_telemetry),

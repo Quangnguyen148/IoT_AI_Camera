@@ -169,6 +169,10 @@ class _LLMCaller:
         self._api_key = api_key or os.getenv("GEMINI_API_KEY")
         self._model_name = model_name
         self._client = None  # lazy init
+        self._last_count: int = 0
+        self._last_alert: str = ""
+        self._last_call_ts: float = 0.0
+        self._cooldown_sec: float = 20.0
 
     def _ensure_client(self) -> bool:
         """Khởi tạo client lần đầu. Trả về True nếu sẵn sàng."""
@@ -202,6 +206,19 @@ class _LLMCaller:
         if people_count <= 0:
             return ""
 
+        now = time.monotonic()
+        if (
+            self._last_alert
+            and people_count == self._last_count
+            and (now - self._last_call_ts) < self._cooldown_sec
+        ):
+            logger.debug(
+                "Dùng lại cảnh báo LLM từ cache (people=%d, còn %.1fs cooldown).",
+                people_count,
+                self._cooldown_sec - (now - self._last_call_ts),
+            )
+            return self._last_alert
+
         user_msg = (
             f"Camera phát hiện {people_count} người trong khu vực giám sát. "
             f"Hãy đưa ra cảnh báo."
@@ -219,12 +236,19 @@ class _LLMCaller:
                 )
                 text = response.text.strip() if response.text else ""
                 if text:
+                    self._last_count = people_count
+                    self._last_alert = text
+                    self._last_call_ts = time.monotonic()
                     return text
             except Exception as exc:  # noqa: BLE001
                 err_str = str(exc)
                 if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
                     logger.warning(
                         "Gemini API hết quota (429) – dùng cảnh báo dự phòng."
+                    )
+                elif "504" in err_str or "DEADLINE_EXCEEDED" in err_str or "timed out" in err_str.lower():
+                    logger.warning(
+                        "Gemini API phản hồi quá hạn (504/Timeout) – dùng cảnh báo dự phòng."
                     )
                 else:
                     short_err = err_str.splitlines()[0][:120]
@@ -309,6 +333,7 @@ class VisionAgent:
 
         # --- Frame mới nhất cho Webserver T07 (thread‑safe) ---
         self._latest_frame: np.ndarray | None = None
+        self._frame_seq: int = 0  # tăng mỗi khi luồng đọc camera nhận được frame mới
 
         # --- YOLO model (lazy load) ---
         self._model = None
@@ -384,9 +409,13 @@ class VisionAgent:
                 self._quarantine._min_frames = int(quarantine_frames)
             if gemini_model is not None:
                 self._llm._model_name = gemini_model
+                self._llm._last_alert = ""
+                self._llm._last_call_ts = 0.0
             if gemini_api_key:
                 self._llm._api_key = gemini_api_key
                 self._llm._client = None
+                self._llm._last_alert = ""
+                self._llm._last_call_ts = 0.0
         logger.info(
             "Cập nhật cấu hình VisionAgent thành công: conf=%.2f | quarantine=%d | window=%.1fs | model=%s",
             self._quarantine._conf_threshold,
@@ -444,20 +473,42 @@ class VisionAgent:
 
         logger.info("Webcam đã mở (index=%d). Bắt đầu inference loop…", self._camera_index)
 
-        try:
-            window_start: float = time.monotonic()
-            max_confirmed_in_window: int = 0  # Đỉnh số người xác nhận trong cửa sổ 5s
+        stop_reader = threading.Event()
 
-            while True:
-                ret, frame = cap.read()
+        def _camera_reader_loop() -> None:
+            """Luồng nền chuyên đọc frame từ webcam để luồng video MJPEG không bị đứng khi chờ LLM."""
+            while not stop_reader.is_set():
+                ret, raw_frame = cap.read()
                 if not ret:
                     logger.warning("Không đọc được frame – thử lại…")
                     time.sleep(0.05)
                     continue
-
-                # Lưu frame mới nhất cho Webserver T07 (thread‑safe)
                 with self._lock:
-                    self._latest_frame = frame
+                    self._latest_frame = raw_frame
+                    self._frame_seq += 1
+
+        reader_thread = threading.Thread(
+            target=_camera_reader_loop,
+            name="Camera-Reader",
+            daemon=True,
+        )
+        reader_thread.start()
+
+        try:
+            window_start: float = time.monotonic()
+            max_confirmed_in_window: int = 0  # Đỉnh số người xác nhận trong cửa sổ 5s
+
+            last_seq = -1
+            while True:
+                # Chỉ xử lý frame MỚI: nếu YOLO chạy nhanh hơn camera, không đếm trùng
+                # một frame nhiều lần vào Quarantine (giữ đúng ý nghĩa "N frame liên tiếp").
+                with self._lock:
+                    seq = self._frame_seq
+                    frame = self._latest_frame.copy() if self._latest_frame is not None else None
+                if frame is None or seq == last_seq:
+                    time.sleep(0.01)
+                    continue
+                last_seq = seq
 
                 # ── Kiểm tra trạng thái active ──
                 if not self.is_active:
@@ -537,6 +588,8 @@ class VisionAgent:
         except GeneratorExit:
             logger.info("Inference loop được dừng bởi caller.")
         finally:
+            stop_reader.set()
+            reader_thread.join(timeout=1.0)
             cap.release()
             logger.info("Webcam đã giải phóng.")
 

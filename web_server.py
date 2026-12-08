@@ -20,7 +20,7 @@ from typing import Callable
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, Form
+from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -36,6 +36,12 @@ class AIToggleRequest(BaseModel):
 class AlarmRequest(BaseModel):
     status: bool | None = None
     active: bool | None = None
+
+
+class AlarmEnabledRequest(BaseModel):
+    enabled: bool | None = None
+    active: bool | None = None
+    status: bool | None = None
 
 
 def _get_lan_ip() -> str:
@@ -67,6 +73,8 @@ def create_web_app(
     get_ai_status_fn: Callable[[], bool],
     esp32_register_fn: Callable[[str, str | None], None] | None = None,
     esp32_alarm_fn: Callable[[bool], bool] | None = None,
+    esp32_set_alarm_enabled_fn: Callable[[bool], bool] | None = None,
+    esp32_get_alarm_enabled_fn: Callable[[], bool] | None = None,
 ) -> FastAPI:
     """Khởi tạo ứng dụng FastAPI gắn với các callback của Gateway."""
     app = FastAPI(title="IoT Edge Gateway Local Webserver (T07)", version="1.0.0")
@@ -121,7 +129,21 @@ def create_web_app(
         cfg = config_manager.get()
         snap = state_store.get_snapshot()
         snap["ai_active"] = bool(get_ai_status_fn())
+        alarm_enabled_val = (
+            bool(esp32_get_alarm_enabled_fn())
+            if esp32_get_alarm_enabled_fn is not None
+            else bool(snap.get("esp32", {}).get("alarm_enabled", True))
+        )
+        alarm_on_val = bool(snap.get("esp32", {}).get("alarm_on", False))
+        snap["alarm_enabled"] = alarm_enabled_val
+        snap["alarm_on"] = alarm_on_val
+        if isinstance(snap.get("esp32"), dict):
+            snap["esp32"]["alarm_enabled"] = alarm_enabled_val
+            snap["esp32"]["alarm_on"] = alarm_on_val
         snap["lan_url"] = f"http://{_get_lan_ip()}:{cfg.webserver_port}"
+        snap["conf_threshold"] = cfg.conf_threshold
+        snap["quarantine_frames"] = cfg.quarantine_frames
+        snap["causal_window_sec"] = cfg.causal_window_sec
         snap["config"] = {
             "coreiot_host": cfg.coreiot_host,
             "coreiot_port": cfg.coreiot_port,
@@ -149,7 +171,75 @@ def create_web_app(
 
         set_ai_status_fn(target_status)
         actual = bool(get_ai_status_fn())
+        if actual != current_status:
+            state_store.log_rpc(
+                device=config_manager.get().device_name,
+                method="set_ai_status (Local)",
+                params={"active": actual},
+                status="OK",
+                request_id="LOCAL",
+            )
         return JSONResponse({"ok": True, "ai_active": actual})
+
+    @app.post("/api/ai/config")
+    async def api_ai_config(request: Request):
+        """Cập nhật nóng 3 thông số ngưỡng Edge AI (được gọi từ Webserver trên ESP32)."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "Payload JSON không hợp lệ."}, status_code=400)
+
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "error": "Payload phải là JSON object."}, status_code=400)
+
+        for field in ("conf_threshold", "quarantine_frames", "causal_window_sec"):
+            if field not in body or body[field] is None or isinstance(body[field], bool):
+                return JSONResponse(
+                    {"ok": False, "error": f"Thiếu hoặc sai kiểu dữ liệu trường '{field}'."},
+                    status_code=400,
+                )
+
+        try:
+            conf = float(body["conf_threshold"])
+            qf_raw = body["quarantine_frames"]
+            if isinstance(qf_raw, float) and not qf_raw.is_integer():
+                raise ValueError("quarantine_frames phải là số nguyên")
+            qframes = int(qf_raw)
+            window = float(body["causal_window_sec"])
+        except (TypeError, ValueError) as exc:
+            return JSONResponse({"ok": False, "error": f"Giá trị số không hợp lệ: {exc}"}, status_code=400)
+
+        if not (0.05 <= conf <= 0.99):
+            return JSONResponse(
+                {"ok": False, "error": "conf_threshold phải nằm trong khoảng 0.05 – 0.99."},
+                status_code=400,
+            )
+        if not (1 <= qframes <= 300):
+            return JSONResponse(
+                {"ok": False, "error": "quarantine_frames phải nằm trong khoảng 1 – 300."},
+                status_code=400,
+            )
+        if not (1.0 <= window <= 60.0):
+            return JSONResponse(
+                {"ok": False, "error": "causal_window_sec phải nằm trong khoảng 1.0 – 60.0."},
+                status_code=400,
+            )
+
+        updated = config_manager.update(
+            {
+                "conf_threshold": conf,
+                "quarantine_frames": qframes,
+                "causal_window_sec": window,
+            }
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "conf_threshold": updated.conf_threshold,
+                "quarantine_frames": updated.quarantine_frames,
+                "causal_window_sec": updated.causal_window_sec,
+            }
+        )
 
     # ── Node ESP32 ───────────────────────────────────────────────────────
     @app.get("/api/esp32/register")
@@ -173,6 +263,50 @@ def create_web_app(
             target_alarm = not current_alarm
         actual = bool(esp32_alarm_fn(target_alarm))
         return JSONResponse({"ok": True, "alarm_on": actual})
+
+    @app.post("/api/esp32/alarm_enabled")
+    def api_esp32_alarm_enabled(payload: AlarmEnabledRequest | None = None):
+        if esp32_set_alarm_enabled_fn is None:
+            return JSONResponse(
+                {"ok": False, "error": "Chưa cấu hình điều khiển chức năng báo động ESP32"},
+                status_code=409,
+            )
+
+        current_enabled = (
+            bool(esp32_get_alarm_enabled_fn())
+            if esp32_get_alarm_enabled_fn is not None
+            else bool(state_store.get_esp32().get("alarm_enabled", True))
+        )
+        if payload is not None and payload.enabled is not None:
+            target_enabled = bool(payload.enabled)
+        elif payload is not None and payload.active is not None:
+            target_enabled = bool(payload.active)
+        elif payload is not None and payload.status is not None:
+            target_enabled = bool(payload.status)
+        else:
+            return JSONResponse({"ok": False, "error": "Thiếu trường 'enabled' (boolean)."}, status_code=400)
+
+        actual_enabled = bool(esp32_set_alarm_enabled_fn(target_enabled))
+        if esp32_get_alarm_enabled_fn is not None:
+            actual_enabled = bool(esp32_get_alarm_enabled_fn())
+        actual_alarm_on = bool(state_store.get_esp32().get("alarm_on", False))
+
+        if actual_enabled != current_enabled:
+            state_store.log_rpc(
+                device=config_manager.get().esp32_device_name,
+                method="set_alarm_enabled (Local)",
+                params={"enabled": actual_enabled},
+                status="OK",
+                request_id="LOCAL",
+            )
+
+        return JSONResponse(
+            {
+                "ok": True,
+                "alarm_enabled": actual_enabled,
+                "alarm_on": actual_alarm_on,
+            }
+        )
 
     @app.get("/api/logs")
     def api_logs(limit: int = 100):
@@ -217,6 +351,14 @@ def create_web_app(
     def index(saved: int = 0):
         cfg = config_manager.get()
         snap = state_store.get_snapshot()
+        alarm_enabled = (
+            bool(esp32_get_alarm_enabled_fn())
+            if esp32_get_alarm_enabled_fn is not None
+            else bool(snap.get("alarm_enabled", snap.get("esp32", {}).get("alarm_enabled", True)))
+        )
+        alarm_on = bool(snap.get("alarm_on", snap.get("esp32", {}).get("alarm_on", False)))
+        alarm_pill_text = f"Báo động: {'BẬT' if alarm_enabled else 'TẮT'}" + (" (ĐANG KÊU)" if alarm_on else "")
+        alarm_pill_cls = "bad" if (not alarm_enabled or alarm_on) else "ok"
         lan_url = f"http://{_get_lan_ip()}:{cfg.webserver_port}"
         banner = (
             '<div class="alert-ok">Đã lưu cấu hình và đồng bộ nóng tới Gateway thành công!</div>'
@@ -274,6 +416,8 @@ def create_web_app(
         <span id="mqtt-pill" class="pill {'ok' if snap['mqtt_connected'] else 'bad'}">MQTT: {html.escape(snap['mqtt_status_msg'])}</span>
         <span id="ai-pill" class="pill {'ok' if snap['ai_active'] else 'bad'}">AI: {'ACTIVE' if snap['ai_active'] else 'PAUSED'}</span>
         <button class="btn btn-toggle" onclick="toggleAI()">Bật / Tắt AI</button>
+        <span id="alarm-pill" class="pill {alarm_pill_cls}">{alarm_pill_text}</span>
+        <button class="btn btn-toggle" onclick="toggleAlarmEnabled()">Bật / Tắt Báo Động</button>
       </div>
     </header>
     {banner}
@@ -316,16 +460,16 @@ def create_web_app(
           <div class="row-2">
             <div class="form-group">
               <label>Ngưỡng Confidence Quarantine (0.05 – 0.99)</label>
-              <input type="number" step="0.05" min="0.05" max="0.99" name="conf_threshold" value="{cfg.conf_threshold}" required />
+              <input id="inp-conf" type="number" step="0.01" min="0.05" max="0.99" name="conf_threshold" value="{cfg.conf_threshold}" required />
             </div>
             <div class="form-group">
               <label>Số Frame Liên Tiếp (Quarantine Frames)</label>
-              <input type="number" min="1" max="120" name="quarantine_frames" value="{cfg.quarantine_frames}" required />
+              <input id="inp-qframes" type="number" min="1" max="300" name="quarantine_frames" value="{cfg.quarantine_frames}" required />
             </div>
           </div>
           <div class="form-group">
             <label>Chu kỳ Causal Window (giây)</label>
-            <input type="number" step="0.5" min="1" max="60" name="causal_window_sec" value="{cfg.causal_window_sec}" required />
+            <input id="inp-window" type="number" step="0.1" min="1" max="60" name="causal_window_sec" value="{cfg.causal_window_sec}" required />
           </div>
           <button type="submit" class="btn btn-primary" style="width:100%;">Lưu Cấu Hình & Áp Dụng Ngay</button>
         </form>
@@ -335,14 +479,36 @@ def create_web_app(
 
   <script>
     let currentAI = {'true' if snap['ai_active'] else 'false'};
+    let currentAlarmEnabled = {'true' if alarm_enabled else 'false'};
+    function renderAlarmPill(enabled, alarmOn) {{
+      const alarmPill = document.getElementById('alarm-pill');
+      if (!alarmPill) return;
+      let label = 'Báo động: ' + (enabled ? 'BẬT' : 'TẮT');
+      if (alarmOn) label += ' (ĐANG KÊU)';
+      alarmPill.textContent = label;
+      alarmPill.className = 'pill ' + ((!enabled || alarmOn) ? 'bad' : 'ok');
+    }}
     async function toggleAI() {{
       const res = await fetch('/api/ai/toggle', {{
         method: 'POST',
         headers: {{ 'Content-Type': 'application/json' }},
-        body: JSON.stringify({{ status: !currentAI }})
+        body: JSON.stringify({{ active: !currentAI, status: !currentAI }})
       }});
       const data = await res.json();
       currentAI = data.ai_active;
+      refreshStatus();
+    }}
+    async function toggleAlarmEnabled() {{
+      const res = await fetch('/api/esp32/alarm_enabled', {{
+        method: 'POST',
+        headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify({{ enabled: !currentAlarmEnabled }})
+      }});
+      const data = await res.json();
+      if (data && data.alarm_enabled !== undefined) {{
+        currentAlarmEnabled = Boolean(data.alarm_enabled);
+        renderAlarmPill(currentAlarmEnabled, Boolean(data.alarm_on));
+      }}
       refreshStatus();
     }}
     async function refreshStatus() {{
@@ -354,6 +520,11 @@ def create_web_app(
         aiPill.textContent = 'AI: ' + (s.ai_active ? 'ACTIVE' : 'PAUSED');
         aiPill.className = 'pill ' + (s.ai_active ? 'ok' : 'bad');
 
+        if (s.alarm_enabled !== undefined) {{
+          currentAlarmEnabled = Boolean(s.alarm_enabled);
+          renderAlarmPill(currentAlarmEnabled, Boolean(s.alarm_on));
+        }}
+
         const mqttPill = document.getElementById('mqtt-pill');
         mqttPill.textContent = 'MQTT: ' + s.mqtt_status_msg;
         mqttPill.className = 'pill ' + (s.mqtt_connected ? 'ok' : 'bad');
@@ -361,6 +532,17 @@ def create_web_app(
         document.getElementById('people-count').textContent = s.latest_telemetry.people_count ?? 0;
         document.getElementById('last-ts').textContent = s.last_publish_iso;
         document.getElementById('llm-alert').textContent = s.latest_telemetry.llm_alert || 'Không phát hiện người / An toàn';
+
+        const inpConf = document.getElementById('inp-conf');
+        const inpQf = document.getElementById('inp-qframes');
+        const inpWin = document.getElementById('inp-window');
+        const activeEl = document.activeElement;
+        const editingAiInputs = (activeEl === inpConf || activeEl === inpQf || activeEl === inpWin);
+        if (!editingAiInputs) {{
+          if (inpConf && s.conf_threshold !== undefined) inpConf.value = s.conf_threshold;
+          if (inpQf && s.quarantine_frames !== undefined) inpQf.value = s.quarantine_frames;
+          if (inpWin && s.causal_window_sec !== undefined) inpWin.value = s.causal_window_sec;
+        }}
       }} catch (e) {{}}
     }}
     setInterval(refreshStatus, 2000);

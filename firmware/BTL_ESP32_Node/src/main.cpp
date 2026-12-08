@@ -65,10 +65,11 @@ static void pixel(uint8_t r, uint8_t g, uint8_t b)
   neopixelWrite(NEOPIXEL_PIN, r, g, b);
 #endif
 }
-// Báo động tại chỗ: LED1 nhấp nháy 400 ms, còi 2 tông (nếu có BUZZER_PIN)
+// Báo động tại chỗ: LED1 + LED RGB trên mạch nhấp nháy đỏ 400 ms, còi 2 tông (nếu có BUZZER_PIN)
 void alarm_task(void *pvParameters)
 {
   bool phase = false;
+  pixel(0, 0, 0);   // tắt LED RGB khi khởi động
 #if BUZZER_PIN >= 0
   pinMode(BUZZER_PIN, OUTPUT);
 #endif
@@ -78,7 +79,7 @@ void alarm_task(void *pvParameters)
     {
       phase = !phase;
       digitalWrite(LED1_PIN, phase ? HIGH : LOW);
-            pixel(phase ? 120 : 0, 0, 0);
+      pixel(phase ? 120 : 0, 0, 0);
 #if BUZZER_PIN >= 0
       tone(BUZZER_PIN, phase ? 1800 : 1200, 150);
 #endif
@@ -87,7 +88,7 @@ void alarm_task(void *pvParameters)
     {
       phase = false;
       digitalWrite(LED1_PIN, LOW);
-            pixel(0, 0, 0);
+      pixel(0, 0, 0);
     }
     vTaskDelay(pdMS_TO_TICKS(400));
   }

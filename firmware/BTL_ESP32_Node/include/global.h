@@ -29,6 +29,9 @@ extern volatile uint32_t ack_count;     // số lần người dùng tắt báo 
 extern volatile int ai_people;          // people_count từ YOLOv8 (TV1)
 extern volatile bool ai_anomaly;        // anomaly_detected
 extern volatile bool ai_enabled;        // trạng thái module AI (set_ai_status)
+extern float ai_conf;                   // conf_threshold (0.05 – 0.99)
+extern int ai_qframes;                  // quarantine_frames (1 – 300)
+extern float ai_window;                 // causal_window_sec (1.0 – 60.0)
 extern volatile uint32_t last_gateway_ms;  // millis() lần cuối Gateway liên lạc
 
 #endif
