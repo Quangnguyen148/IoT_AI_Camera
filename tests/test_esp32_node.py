@@ -44,6 +44,9 @@ class FakeESP32:
             "people": 0,
             "anomaly": False,
             "ai": True,
+            "conf": 0.6,
+            "qframes": 15,
+            "window": 5.0,
             "mode": "STA",
         }
         self.requests: list[tuple[str, dict]] = []
@@ -63,6 +66,12 @@ class FakeESP32:
                     fake.state["people"] = int(q.get("people", 0))
                     fake.state["anomaly"] = q.get("anomaly") == "1"
                     fake.state["ai"] = q.get("ai") == "1"
+                    if "conf" in q:
+                        fake.state["conf"] = float(q["conf"])
+                    if "qframes" in q:
+                        fake.state["qframes"] = int(q["qframes"])
+                    if "window" in q:
+                        fake.state["window"] = float(q["window"])
                 elif u.path != "/status":
                     self.send_response(404)
                     self.end_headers()
@@ -116,9 +125,14 @@ class TestESP32Node(unittest.TestCase):
             state_store=self.store,
             on_telemetry=lambda v: self.gateway.publish_device_telemetry(name, v),
             on_link_change=lambda ok: self.gateway.set_device_online(name, ok),
+            on_alarm_enabled_change=lambda en: self.gateway.publish_alarm_enabled(name, en),
         )
         self.node.POLL_SEC = 0.2
-        self.gateway.register_device(name, self.node.handle_rpc)
+        self.gateway.register_device(
+            name,
+            self.node.handle_rpc,
+            get_alarm_enabled=self.node.get_alarm_enabled,
+        )
         self.node.start()
 
     def tearDown(self) -> None:
@@ -162,10 +176,12 @@ class TestESP32Node(unittest.TestCase):
         self.rpc("Camera_AI_01", 13, "set_ai_status", False)
         self.assertFalse(self.ai_state)
 
-        # 3. Kết quả AI được đẩy xuống ESP32
-        self.node.push_ai(2, True, True)
-        self.assertTrue(wait_for(lambda: self.esp.state["people"] == 2))
+        # 3. Kết quả AI + cấu hình ngưỡng AI được đẩy xuống ESP32 qua /update
+        self.node.push_ai(2, True, True, conf=0.85, qframes=30, window=9.5)
+        self.assertTrue(wait_for(lambda: self.esp.state["people"] == 2 and self.esp.state["qframes"] == 30))
         self.assertTrue(self.esp.state["anomaly"])
+        self.assertAlmostEqual(self.esp.state["conf"], 0.85)
+        self.assertAlmostEqual(self.esp.state["window"], 9.5)
 
         # 4. Người dùng bấm "Tắt báo động" trên Web Server của ESP32
         self.esp.state["alarm"] = False
@@ -190,6 +206,108 @@ class TestESP32Node(unittest.TestCase):
     def test_register_same_ip_is_not_a_change(self) -> None:
         self.assertTrue(self.node.register(self.esp.host))
         self.assertFalse(self.node.register(self.esp.host))
+
+    def test_alarm_enabled_gating_and_rpc(self) -> None:
+        """Kiểm tra tách biệt alarm_enabled và alarm_on, ép anomaly=0 khi tắt, phục hồi đèn khi bật lại & đồng bộ MQTT."""
+        name = "ESP32_Node_01"
+        self.node.register(self.esp.host, name)
+        self.assertTrue(wait_for(lambda: self.node.is_online))
+
+        # Ngay khi ESP32_Node_01 vừa lên mạng (set_device_online(True)), Gateway tự động publish alarm_enabled=True
+        self.assertIn({name: {"alarm_enabled": True}}, self.published("v1/gateway/attributes"))
+
+        # Khi kết nối lại MQTT, Gateway cũng publish trạng thái khởi tạo alarm_enabled=True cho ESP32_Node_01
+        self.gateway._handle_connect(self.mqtt, None, {}, 0)
+        self.assertIn({name: {"alarm_enabled": True}}, self.published("v1/gateway/attributes"))
+
+        # 1. alarm_enabled=True -> set_alarm(True) bật đèn bình thường
+        self.rpc(name, 21, "get_alarm_enabled", None)
+        self.assertIn({"device": name, "id": 21, "data": True}, self.published("v1/gateway/rpc"))
+
+        self.rpc(name, 22, "set_alarm", True)
+        self.assertTrue(self.esp.state["alarm"])
+        # Hạ cảnh báo về bình thường trước khi test riêng từng nhánh
+        self.rpc(name, 220, "set_alarm", False)
+        self.assertFalse(self.esp.state["alarm"])
+
+        # 2. RPC set_alarm_enabled(False) -> tắt đèn & publish attribute alarm_enabled=False
+        self.rpc(name, 23, "set_alarm_enabled", False)
+        self.assertFalse(self.node.get_alarm_enabled())
+        self.assertFalse(self.esp.state["alarm"], "Tắt chức năng báo động phải tắt ngay đèn đang bật")
+        self.assertIn({name: {"alarm_enabled": False}}, self.published("v1/gateway/attributes"))
+
+        # Gọi lặp set_alarm_enabled(False) -> không publish lặp MQTT attribute nhưng vẫn ghi vào rpc_logs
+        attr_count_before = len(self.published("v1/gateway/attributes"))
+        self.rpc(name, 24, "set_alarm_enabled", False)
+        self.assertEqual(len(self.published("v1/gateway/attributes")), attr_count_before)
+        rpc_ids = [r["request_id"] for r in self.store.get_recent_rpcs()]
+        self.assertIn("23", rpc_ids)
+        self.assertIn("24", rpc_ids)
+
+        # 3. Kiểm tra Check 1: Khi alarm_enabled=False, push_ai(2, True, True) bắt buộc gửi anomaly=0 trong /update
+        req_idx_before_push = len(self.esp.requests)
+        self.node.push_ai(people_count=2, anomaly=True, ai_enabled=True)
+        self.assertTrue(
+            wait_for(
+                lambda: any(
+                    path == "/update" and q.get("people") == "2"
+                    for path, q in self.esp.requests[req_idx_before_push:]
+                )
+            )
+        )
+        update_queries = [q for path, q in self.esp.requests[req_idx_before_push:] if path == "/update"]
+        self.assertEqual(update_queries[-1].get("anomaly"), "0", "Phải ép anomaly=0 khi alarm_enabled=False")
+        self.assertFalse(self.esp.state["anomaly"])
+        self.assertFalse(self.esp.state["alarm"])
+
+        # Đưa AI về không có người (anomaly=False) để kiểm tra độc lập nhánh _desired_alarm từ CoreIOT
+        req_idx_clear = len(self.esp.requests)
+        self.node.push_ai(people_count=0, anomaly=False, ai_enabled=True)
+        self.assertTrue(
+            wait_for(
+                lambda: any(
+                    path == "/update" and q.get("people") == "0"
+                    for path, q in self.esp.requests[req_idx_clear:]
+                )
+            )
+        )
+
+        # 4. Kiểm tra Check 2: set_alarm(True) bị chặn khi alarm_enabled=False, nhưng khi bật lại alarm_enabled=True
+        # thì Gateway tự gửi ngay /alarm?state=on xuống ESP32 mà không cần CoreIOT gửi lại RPC
+        self.rpc(name, 25, "set_alarm", True)
+        self.assertFalse(self.esp.state["alarm"], "Không được bật đèn khi alarm_enabled=False")
+        self.assertIn({"device": name, "id": 25, "data": False}, self.published("v1/gateway/rpc"))
+
+        req_idx_before_reenable = len(self.esp.requests)
+        self.rpc(name, 26, "set_alarm_enabled", True)
+        self.assertTrue(self.node.get_alarm_enabled())
+        self.assertTrue(self.esp.state["alarm"], "Bật lại alarm_enabled khi có set_alarm(True) chờ sẵn phải bật đèn ngay")
+        self.assertTrue(
+            any(
+                path == "/alarm" and q.get("state") == "on"
+                for path, q in self.esp.requests[req_idx_before_reenable:]
+            ),
+            "Phải tự gửi /alarm?state=on xuống ESP32 khi bật lại alarm_enabled",
+        )
+
+        # 5. Kiểm tra nhánh không có cảnh báo (_desired_alarm=False và anomaly=False): bật lại alarm_enabled giữ đèn tắt
+        self.rpc(name, 27, "set_alarm", False)
+        self.assertFalse(self.esp.state["alarm"])
+        self.rpc(name, 28, "set_alarm_enabled", False)
+        self.rpc(name, 29, "set_alarm_enabled", True)
+        self.assertFalse(self.esp.state["alarm"], "Không có người/cảnh báo thì bật lại alarm_enabled phải giữ đèn tắt")
+
+        # 6. Kiểm tra nhánh đang có người trước camera (anomaly=True trong _last_ai_raw, chưa có RPC mới):
+        # tắt alarm_enabled -> đèn tắt & anomaly=0; bật lại alarm_enabled -> đèn bật ngay & khôi phục anomaly=1
+        self.rpc(name, 30, "set_alarm_enabled", False)
+        self.node.push_ai(people_count=2, anomaly=True, ai_enabled=True)
+        self.assertTrue(wait_for(lambda: self.esp.state["people"] == 2))
+        self.assertFalse(self.esp.state["anomaly"])
+        self.assertFalse(self.esp.state["alarm"])
+
+        self.rpc(name, 31, "set_alarm_enabled", True)
+        self.assertTrue(self.esp.state["alarm"], "Đang có anomaly=1 trước camera thì bật alarm_enabled phải bật đèn ngay")
+        self.assertTrue(wait_for(lambda: self.esp.state["anomaly"] is True))
 
 
 class TestESP32Mock(unittest.TestCase):

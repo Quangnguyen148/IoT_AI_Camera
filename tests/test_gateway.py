@@ -205,19 +205,44 @@ class TestIoTGatewayMember2(unittest.TestCase):
         })
         self.assertFalse(envelope["Camera_AI_01"][0]["values"]["ai_active"])
 
+    def test_esp32_host_not_stuck_on_stale_hotspot_ip(self) -> None:
+        """Kiểm tra khi ESP32_HOST để trống, ConfigManager không nạp lại IP tĩnh cũ từ gateway_config.json."""
+        import os
+        old_env = os.environ.pop("ESP32_HOST", None)
+        try:
+            self.cfg_path.write_text(json.dumps({"esp32_host": "172.20.10.2"}), encoding="utf-8")
+            fresh_mgr = ConfigManager(json_path=self.cfg_path)
+            self.assertEqual(fresh_mgr.get().esp32_host, "")
+        finally:
+            if old_env is not None:
+                os.environ["ESP32_HOST"] = old_env
+
     @unittest.skipUnless(HAS_FASTAPI, "Cần cài đặt fastapi và httpx để kiểm thử Webserver")
     def test_webserver_endpoints_and_config_reload(self) -> None:
         """Kiểm tra Webserver T07: API status, toggle AI idempotent, ESP32 APIs và lưu cấu hình HTML."""
         esp32_registered: list[tuple[str, str | None]] = []
-        esp32_alarm = {"on": False}
+        esp32_alarm = {"on": False, "enabled": True}
 
         def reg_fn(ip: str, name: str | None = None) -> None:
             esp32_registered.append((ip, name))
 
         def alarm_fn(on: bool) -> bool:
+            if on and not esp32_alarm["enabled"]:
+                return esp32_alarm["on"]
             esp32_alarm["on"] = bool(on)
             self.store.update_esp32(alarm_on=esp32_alarm["on"])
             return esp32_alarm["on"]
+
+        def set_alarm_enabled_fn(en: bool) -> bool:
+            en_bool = bool(en)
+            esp32_alarm["enabled"] = en_bool
+            self.store.update_esp32(alarm_enabled=en_bool)
+            if not en_bool and esp32_alarm["on"]:
+                alarm_fn(False)
+            return esp32_alarm["enabled"]
+
+        def get_alarm_enabled_fn() -> bool:
+            return esp32_alarm["enabled"]
 
         app = create_web_app(
             config_manager=self.cfg_mgr,
@@ -227,13 +252,18 @@ class TestIoTGatewayMember2(unittest.TestCase):
             get_ai_status_fn=self.get_ai,
             esp32_register_fn=reg_fn,
             esp32_alarm_fn=alarm_fn,
+            esp32_set_alarm_enabled_fn=set_alarm_enabled_fn,
+            esp32_get_alarm_enabled_fn=get_alarm_enabled_fn,
         )
         client = TestClient(app)
 
-        # Kiểm tra trang chủ HTML
+        # Kiểm tra trang chủ HTML (bao gồm badge #alarm-pill và nút bật/tắt chức năng báo động)
         home_res = client.get("/")
         self.assertEqual(home_res.status_code, 200)
         self.assertIn("IoT Edge Gateway", home_res.text)
+        self.assertIn('id="alarm-pill"', home_res.text)
+        self.assertIn("toggleAlarmEnabled()", home_res.text)
+        self.assertIn("/api/esp32/alarm_enabled", home_res.text)
 
         # Kiểm tra API bật/tắt AI với payload {"active": False}
         toggle_res1 = client.post("/api/ai/toggle", json={"active": False})
@@ -267,10 +297,30 @@ class TestIoTGatewayMember2(unittest.TestCase):
         al_res1 = client.post("/api/esp32/alarm", json={"active": True})
         self.assertEqual(al_res1.status_code, 200)
         self.assertTrue(al_res1.json()["alarm_on"])
-        al_res2 = client.post("/api/esp32/alarm", json={"active": True})
-        self.assertTrue(al_res2.json()["alarm_on"])
-        al_res3 = client.post("/api/esp32/alarm", json={"status": False})
-        self.assertFalse(al_res3.json()["alarm_on"])
+
+        # Tắt chức năng báo động qua POST /api/esp32/alarm_enabled -> tắt luôn đèn đang bật & ghi rpc_logs
+        en_off1 = client.post("/api/esp32/alarm_enabled", json={"enabled": False})
+        self.assertEqual(en_off1.status_code, 200)
+        self.assertEqual(en_off1.json(), {"ok": True, "alarm_enabled": False, "alarm_on": False})
+
+        # Gọi lặp idempotent {"enabled": False} -> không sinh thêm bản ghi thừa trong rpc_logs
+        logs_after_off1 = len(self.store.get_recent_rpcs())
+        en_off2 = client.post("/api/esp32/alarm_enabled", json={"enabled": False})
+        self.assertEqual(en_off2.status_code, 200)
+        self.assertFalse(en_off2.json()["alarm_enabled"])
+        self.assertEqual(len(self.store.get_recent_rpcs()), logs_after_off1)
+
+        # Bật lại chức năng báo động
+        en_on = client.post("/api/esp32/alarm_enabled", json={"enabled": True})
+        self.assertEqual(en_on.status_code, 200)
+        self.assertTrue(en_on.json()["alarm_enabled"])
+
+        # Kiểm tra cả 2 nút Local UI đều đã ghi nhận đầy đủ vào bảng rpc_logs
+        local_logs = self.store.get_recent_rpcs()
+        local_methods = [r["method"] for r in local_logs]
+        self.assertIn("set_ai_status (Local)", local_methods)
+        self.assertIn("set_alarm_enabled (Local)", local_methods)
+        self.assertTrue(all(r["request_id"] == "LOCAL" for r in local_logs))
 
         # Kiểm tra lưu cấu hình qua form HTML
         cfg_res = client.post(
@@ -279,7 +329,7 @@ class TestIoTGatewayMember2(unittest.TestCase):
                 "coreiot_host": "demo.coreiot.io",
                 "coreiot_port": "1883",
                 "gateway_access_token": "TEST_TOKEN_123",
-                "gemini_api_key": "",
+                "gemini_api_key": "FAKE_GEMINI_SECRET_KEY",
                 "conf_threshold": "0.75",
                 "quarantine_frames": "20",
                 "causal_window_sec": "5.0",
@@ -291,6 +341,60 @@ class TestIoTGatewayMember2(unittest.TestCase):
         self.assertEqual(updated.coreiot_host, "demo.coreiot.io")
         self.assertEqual(updated.gateway_access_token, "TEST_TOKEN_123")
         self.assertEqual(updated.conf_threshold, 0.75)
+
+        # Kiểm tra POST /api/ai/config (được gọi từ ESP32 Webserver) & không reload MQTT
+        mock_mqtt = MagicMock()
+        self.gateway._config = self.cfg_mgr.get()
+        self.gateway._client = mock_mqtt
+        self.gateway._connected = True
+        self.cfg_mgr.register_listener(self.gateway.reload)
+
+        ai_cfg_ok = client.post(
+            "/api/ai/config",
+            json={
+                "conf_threshold": 0.82,
+                "quarantine_frames": 240,
+                "causal_window_sec": 12.5,
+            },
+        )
+        self.assertEqual(ai_cfg_ok.status_code, 200)
+        self.assertEqual(
+            ai_cfg_ok.json(),
+            {
+                "ok": True,
+                "conf_threshold": 0.82,
+                "quarantine_frames": 240,
+                "causal_window_sec": 12.5,
+            },
+        )
+        self.assertEqual(self.gateway._client, mock_mqtt, "Đổi ngưỡng AI không được phép ngắt kết nối MQTT")
+
+        # Kiểm tra GET /api/status trả về đủ 3 trường ở top-level và KHÔNG lộ token/API key
+        st_res = client.get("/api/status")
+        self.assertEqual(st_res.status_code, 200)
+        st_body = st_res.json()
+        self.assertEqual(st_body["conf_threshold"], 0.82)
+        self.assertEqual(st_body["quarantine_frames"], 240)
+        self.assertEqual(st_body["causal_window_sec"], 12.5)
+        raw_status = json.dumps(st_body)
+        self.assertNotIn("TEST_TOKEN_123", raw_status)
+        self.assertNotIn("FAKE_GEMINI_SECRET_KEY", raw_status)
+
+        # Kiểm tra validate lỗi trả về HTTP 400 cho POST /api/ai/config
+        for bad_payload in (
+            {"conf_threshold": 0.01, "quarantine_frames": 15, "causal_window_sec": 5.0},
+            {"conf_threshold": 1.2, "quarantine_frames": 15, "causal_window_sec": 5.0},
+            {"conf_threshold": 0.6, "quarantine_frames": 0, "causal_window_sec": 5.0},
+            {"conf_threshold": 0.6, "quarantine_frames": 301, "causal_window_sec": 5.0},
+            {"conf_threshold": 0.6, "quarantine_frames": 15.5, "causal_window_sec": 5.0},
+            {"conf_threshold": 0.6, "quarantine_frames": 15, "causal_window_sec": 0.5},
+            {"conf_threshold": 0.6, "quarantine_frames": 15, "causal_window_sec": 65.0},
+            {"conf_threshold": True, "quarantine_frames": 15, "causal_window_sec": 5.0},
+            {"conf_threshold": 0.6},
+        ):
+            bad_res = client.post("/api/ai/config", json=bad_payload)
+            self.assertEqual(bad_res.status_code, 400, f"Payload {bad_payload} phải bị chặn HTTP 400")
+            self.assertFalse(bad_res.json().get("ok", True))
 
 
 if __name__ == "__main__":

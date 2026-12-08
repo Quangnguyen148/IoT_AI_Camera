@@ -90,8 +90,13 @@ class GatewayOrchestrator:
             mock=mock_esp32,
             on_telemetry=lambda values: self.mqtt_gateway.publish_device_telemetry(esp_name, values),
             on_link_change=lambda online: self.mqtt_gateway.set_device_online(esp_name, online),
+            on_alarm_enabled_change=lambda enabled: self.mqtt_gateway.publish_alarm_enabled(esp_name, enabled),
         )
-        self.mqtt_gateway.register_device(esp_name, self.esp32.handle_rpc)
+        self.mqtt_gateway.register_device(
+            esp_name,
+            self.esp32.handle_rpc,
+            get_alarm_enabled=self.esp32.get_alarm_enabled,
+        )
 
         self.config_manager.register_listener(self._on_config_updated)
 
@@ -103,6 +108,8 @@ class GatewayOrchestrator:
             get_ai_status_fn=self.get_ai_status,
             esp32_register_fn=self.register_esp32,
             esp32_alarm_fn=self.esp32.set_alarm,
+            esp32_set_alarm_enabled_fn=lambda en: self.set_alarm_enabled(en, source="WebAPI", sync_cloud=True),
+            esp32_get_alarm_enabled_fn=self.get_alarm_enabled,
         )
 
     def set_ai_status(self, status: bool, source: str = "Local", sync_cloud: bool = True) -> None:
@@ -126,25 +133,49 @@ class GatewayOrchestrator:
             self.mqtt_gateway.publish_ai_status(status_bool)
 
         # Đẩy trạng thái AI mới nhất xuống dashboard của ESP32 (nếu đang bật)
-        if hasattr(self, "esp32") and self.esp32 is not None and (self.config_manager.get().esp32_enabled or self._mock_esp32):
+        cfg_now = self.config_manager.get()
+        if hasattr(self, "esp32") and self.esp32 is not None and (cfg_now.esp32_enabled or self._mock_esp32):
             snap_tel = self.state_store.get_snapshot().get("latest_telemetry", {})
             people = 0 if not status_bool else int(snap_tel.get("people_count", 0))
             anomaly = False if not status_bool else bool(snap_tel.get("anomaly_detected", False))
-            self.esp32.push_ai(people, anomaly, status_bool)
+            self.esp32.push_ai(
+                people,
+                anomaly,
+                status_bool,
+                conf=cfg_now.conf_threshold,
+                qframes=cfg_now.quarantine_frames,
+                window=cfg_now.causal_window_sec,
+            )
 
     def register_esp32(self, ip: str, name: str | None = None) -> None:
-        """ESP32 tự báo IP khi kết nối router. Lưu lại để lần chạy sau dùng ngay."""
-        if self.esp32.register(ip, name) and self.config_manager.get().esp32_host != ip:
-            self.config_manager.update({"esp32_host": ip})
+        """ESP32 tự báo IP động khi kết nối Wi-Fi/Hotspot. Cập nhật ngay trong bộ nhớ (không lưu cứng vào file)."""
+        self.esp32.register(ip, name)
+        cfg_now = self.config_manager.get()
+        ai_on = self.get_ai_status()
+        snap_tel = self.state_store.get_snapshot().get("latest_telemetry", {})
+        people = 0 if not ai_on else int(snap_tel.get("people_count", 0))
+        anomaly = False if not ai_on else bool(snap_tel.get("anomaly_detected", False))
+        self.esp32.push_ai(
+            people,
+            anomaly,
+            ai_on,
+            conf=cfg_now.conf_threshold,
+            qframes=cfg_now.quarantine_frames,
+            window=cfg_now.causal_window_sec,
+        )
 
     def _publish_ai(self, payload: dict) -> None:
         """Đẩy kết quả AI lên CoreIOT và xuống dashboard của ESP32."""
         self.mqtt_gateway.publish_telemetry(payload)
-        if self.config_manager.get().esp32_enabled or self._mock_esp32:
+        cfg_now = self.config_manager.get()
+        if cfg_now.esp32_enabled or self._mock_esp32:
             self.esp32.push_ai(
                 payload.get("people_count", 0),
                 bool(payload.get("anomaly_detected", False)),
                 self.get_ai_status(),
+                conf=cfg_now.conf_threshold,
+                qframes=cfg_now.quarantine_frames,
+                window=cfg_now.causal_window_sec,
             )
 
     def get_ai_status(self) -> bool:
@@ -152,13 +183,29 @@ class GatewayOrchestrator:
             return bool(self._agent.get_ai_status())
         return self.state_store.get_ai_active()
 
+    def set_alarm_enabled(self, enabled: bool, source: str = "Local", sync_cloud: bool = True) -> bool:
+        target = bool(enabled)
+        prev = self.get_alarm_enabled()
+        actual = self.esp32.set_alarm_enabled(target, sync_cloud=sync_cloud)
+        if actual != prev:
+            logger.info(
+                "[Gateway] Chức năng báo động (%s) đã chuyển sang: %s (Nguồn: %s)",
+                self.esp32.device_name,
+                "ENABLED (BẬT)" if actual else "DISABLED (TẮT)",
+                source,
+            )
+        return actual
+
+    def get_alarm_enabled(self) -> bool:
+        return self.esp32.get_alarm_enabled()
+
     def get_latest_frame(self):
         if self._agent is not None:
             return self._agent.get_latest_frame()
         return None
 
     def _on_config_updated(self, new_cfg: GatewayConfig) -> None:
-        """Hot-reload thông số AI và kết nối MQTT an toàn khi lưu cấu hình từ T07."""
+        """Hot-reload thông số AI, đồng bộ ngay xuống ESP32 và kết nối MQTT an toàn khi lưu cấu hình."""
         logger.info("[Gateway] Nhận tín hiệu cấu hình mới từ ConfigManager, bắt đầu hot-reload...")
         if self._agent is not None:
             self._agent.update_config(
@@ -168,8 +215,22 @@ class GatewayOrchestrator:
                 gemini_api_key=new_cfg.gemini_api_key or None,
                 gemini_model=new_cfg.gemini_model,
             )
-        if hasattr(self, "esp32") and self.esp32 is not None and new_cfg.esp32_host and new_cfg.esp32_host != self.esp32.host:
-            self.esp32.register(new_cfg.esp32_host, new_cfg.esp32_device_name)
+        if hasattr(self, "esp32") and self.esp32 is not None:
+            if new_cfg.esp32_host and new_cfg.esp32_host != self.esp32.host:
+                self.esp32.register(new_cfg.esp32_host, new_cfg.esp32_device_name)
+            if new_cfg.esp32_enabled or self._mock_esp32:
+                ai_on = self.get_ai_status()
+                snap_tel = self.state_store.get_snapshot().get("latest_telemetry", {})
+                people = 0 if not ai_on else int(snap_tel.get("people_count", 0))
+                anomaly = False if not ai_on else bool(snap_tel.get("anomaly_detected", False))
+                self.esp32.push_ai(
+                    people,
+                    anomaly,
+                    ai_on,
+                    conf=new_cfg.conf_threshold,
+                    qframes=new_cfg.quarantine_frames,
+                    window=new_cfg.causal_window_sec,
+                )
         self.mqtt_gateway.reload(new_cfg)
         logger.info("[Gateway] Quá trình hot-reload cấu hình hoàn tất thành công.")
 
