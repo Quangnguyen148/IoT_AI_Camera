@@ -1,4 +1,4 @@
-// T13 – Chuẩn bị biến cho mẫu thông báo (Notification template)
+// Notification Transform – Chuẩn bị biến cho mẫu thông báo (Notification template)
 // msg lúc này là đối tượng Alarm vừa được tạo; đưa thông tin cần hiển thị vào metadata
 var d = msg.details || {};
 metadata.people_count = String(d.people_count !== undefined ? d.people_count : '');

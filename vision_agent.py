@@ -331,7 +331,7 @@ class VisionAgent:
         # --- LLM Caller ---
         self._llm = _LLMCaller(api_key=gemini_api_key, model_name=gemini_model)
 
-        # --- Frame mới nhất cho Webserver T07 (thread‑safe) ---
+        # --- Frame mới nhất cho Local Webserver (thread‑safe) ---
         self._latest_frame: np.ndarray | None = None
         self._frame_seq: int = 0  # tăng mỗi khi luồng đọc camera nhận được frame mới
 
@@ -375,7 +375,7 @@ class VisionAgent:
     def get_ai_status(self) -> bool:
         """Trả về trạng thái AI hiện tại – đồng bộ với RPC 'get_ai_status' từ CoreIOT Gateway.
 
-        Thành viên 2 (Gateway Engineer) gọi method này để đồng bộ trạng thái
+        Gateway Orchestrator gọi method này để đồng bộ trạng thái
         nút gạt trên giao diện CoreIOT khi khởi động.
 
         Returns:
@@ -425,10 +425,10 @@ class VisionAgent:
         )
 
     def get_latest_frame(self) -> np.ndarray | None:
-        """Trả về frame mới nhất (đã đọc từ webcam) cho Local Webserver T07.
+        """Trả về frame mới nhất (đã đọc từ webcam) cho Local Webserver.
 
         Vì ``cv2.VideoCapture`` chỉ cho phép một tiến trình giữ webcam,
-        method này cho phép Thành viên 2 lấy frame ra để stream lên
+        method này cho phép lớp Gateway/Webserver lấy frame ra để stream lên
         Flask/FastAPI mà không cần mở thêm kết nối camera.
 
         Returns:
@@ -442,7 +442,7 @@ class VisionAgent:
 
         Quy trình mỗi vòng lặp:
           1. Đọc frame từ webcam.
-          2. Lưu frame mới nhất vào ``_latest_frame`` (cho Webserver T07).
+          2. Lưu frame mới nhất vào ``_latest_frame`` (cho Local Webserver).
           3. Chạy YOLOv8 tracking (BoT‑SORT) trên frame.
           4. Trích xuất danh sách (track_id, confidence) của class ``person``.
           5. Cập nhật Quarantine Tracker → nhận ``confirmed_count``.

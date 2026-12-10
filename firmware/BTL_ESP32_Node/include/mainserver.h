@@ -28,7 +28,7 @@ void connectToWiFi();
 void setupServer();
 void main_server_task(void *pvParameters);
 
-// BTL IoT
+// Điều khiển báo động và trạng thái Gateway
 void setAlarm(bool on, bool by_user);
 String statusJson();
 bool gatewayOnline();

@@ -219,7 +219,7 @@ class TestIoTGatewayMember2(unittest.TestCase):
 
     @unittest.skipUnless(HAS_FASTAPI, "Cần cài đặt fastapi và httpx để kiểm thử Webserver")
     def test_webserver_endpoints_and_config_reload(self) -> None:
-        """Kiểm tra Webserver T07: API status, toggle AI idempotent, ESP32 APIs và lưu cấu hình HTML."""
+        """Kiểm tra Local Webserver: API status, toggle AI idempotent, ESP32 APIs và lưu cấu hình HTML."""
         esp32_registered: list[tuple[str, str | None]] = []
         esp32_alarm = {"on": False, "enabled": True}
 
@@ -260,7 +260,7 @@ class TestIoTGatewayMember2(unittest.TestCase):
         # Kiểm tra trang chủ HTML (bao gồm badge #alarm-pill và nút bật/tắt chức năng báo động)
         home_res = client.get("/")
         self.assertEqual(home_res.status_code, 200)
-        self.assertIn("IoT Edge Gateway", home_res.text)
+        self.assertIn("Edge Gateway – Local Webserver", home_res.text)
         self.assertIn('id="alarm-pill"', home_res.text)
         self.assertIn("toggleAlarmEnabled()", home_res.text)
         self.assertIn("/api/esp32/alarm_enabled", home_res.text)

@@ -1,9 +1,9 @@
 // ============================================================================
-//  main.cpp – BTL IoT: Node ESP32 (YoloUNO)
-//  Giữ khung LAB4: tạo semaphore trước, rồi khởi động các tác vụ FreeRTOS.
+//  main.cpp – Node ESP32 (YoloUNO) cho hệ thống Edge AI Camera Security
+//  Khởi tạo semaphore trước, rồi khởi động các tác vụ FreeRTOS:
 //    main_server_task : Web Server + máy trạng thái AP/STA (mainserver.cpp)
-//    internet_task    : chờ semaphore "Internet sẵn sàng" rồi ĐĂNG KÝ với IoT Gateway
-//    alarm_task       : nhấp nháy LED1 + kêu còi khi alarm_on (thay sensor_task của LAB4)
+//    internet_task    : chờ semaphore "Internet sẵn sàng" rồi đăng ký với Edge Gateway
+//    alarm_task       : nhấp nháy LED1 + LED RGB + kêu còi khi alarm_on
 // ============================================================================
 
 #include <HTTPClient.h>
@@ -37,7 +37,7 @@ static bool registerWithGateway()
   return false;
 }
 
-// Chờ tín hiệu "Internet sẵn sàng" (LAB4) rồi đăng ký với Gateway, đăng ký lại định kỳ
+// Chờ tín hiệu "Internet sẵn sàng" rồi đăng ký với Gateway, đăng ký lại định kỳ
 void internet_task(void *pvParameters)
 {
   while (1)

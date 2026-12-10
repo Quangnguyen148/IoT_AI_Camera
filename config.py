@@ -1,7 +1,7 @@
 """
-config.py – Quản lý cấu hình tập trung cho IoT Gateway (T08 & T07)
+config.py – Quản lý cấu hình tập trung cho Edge Gateway
 Hỗ trợ đọc từ biến môi trường (.env), ghi đè từ file gateway_config.json
-(khi người dùng lưu cấu hình qua trang HTML T07) và kích hoạt hot-reload.
+(khi người dùng lưu cấu hình qua trang HTML Local Webserver) và kích hoạt hot-reload.
 """
 
 from __future__ import annotations
@@ -45,10 +45,10 @@ class GatewayConfig(BaseModel):
     quarantine_frames: int = Field(default=15, ge=1, le=300, description="Số frame liên tục xác nhận")
     causal_window_sec: float = Field(default=5.0, ge=1.0, le=60.0, description="Chu kỳ Causal Window (giây)")
 
-    webserver_host: str = Field(default="0.0.0.0", description="Host bind của Webserver T07")
-    webserver_port: int = Field(default=8000, ge=1024, le=65535, description="Port của Webserver T07")
+    webserver_host: str = Field(default="0.0.0.0", description="Host bind của Local Webserver")
+    webserver_port: int = Field(default=8000, ge=1024, le=65535, description="Port của Local Webserver")
 
-    # ── Node ESP32 (YoloUNO) trong mạng LAN – Web Server trên thiết bị (T07) ──
+    # ── Node ESP32 (YoloUNO) trong mạng LAN – Web Server trên thiết bị ──
     esp32_enabled: bool = Field(default=True, description="Bật/tắt quản lý Node ESP32 trong mạng LAN")
     esp32_host: str = Field(default="", description="IP của ESP32 trong LAN. Để trống: chờ ESP32 tự đăng ký")
     esp32_device_name: str = Field(default="ESP32_Node_01", description="Tên thiết bị con ESP32 trên CoreIOT")

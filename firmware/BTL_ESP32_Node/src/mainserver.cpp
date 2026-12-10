@@ -1,13 +1,13 @@
 // ============================================================================
-//  mainserver.cpp – Web Server trên ESP32 (YoloUNO) cho BTL IoT
-//  Giữ nguyên cấu trúc LAB4: AP -> STA -> AP, setupServer() một lần, các FIX B3–B5.
-//  Bổ sung cho BTL: dashboard an ninh, báo động (LED1 + còi), API cho IoT Gateway.
+//  mainserver.cpp – On-Device Web Server trên ESP32 (YoloUNO)
+//  Máy trạng thái AP -> STA -> AP, khởi tạo server một lần, điều khiển báo động
+//  tại chỗ (LED1 + LED RGB + còi) và đồng bộ HTTP API với Edge Gateway.
 //
 //  Route (tất cả HTTP_GET, cổng 80):
 //    /                         Dashboard HTML (HTTP polling /status mỗi 3 s)
 //    /status                   JSON trạng thái node (Gateway gọi kèm ?src=gateway)
 //    /alarm?state=on|off|toggle&src=web|gateway   Bật/tắt báo động
-//    /toggle?led=1|2           Như LAB4: LED1 = báo động, LED2 = đèn tay
+//    /toggle?led=1|2           LED1 = báo động, LED2 = đèn điều khiển tay
 //    /update?people=&anomaly=&ai=&conf=&qframes=&window=  Gateway đẩy kết quả & cấu hình AI xuống
 //    /ai_config?conf=&qframes=&window=                    Đẩy cấu hình ngưỡng AI sang PC Gateway
 //    /settings                 Form Wi-Fi + IP Gateway
@@ -28,14 +28,14 @@ unsigned long connect_start_ms = 0;
 static Preferences prefs;
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Trang HTML (chuỗi thô như LAB4)
+//  Trang HTML giao diện giám sát & cấu hình
 // ─────────────────────────────────────────────────────────────────────────────
 String mainPage()
 {
   return R"rawliteral(
 <!DOCTYPE html><html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BTL – Node ESP32</title>
+<title>Edge Security – Node ESP32</title>
 <style>
 *{box-sizing:border-box;font-family:Arial,"Segoe UI",sans-serif}
 body{margin:0;background:#eceff1;color:#212121}
@@ -59,7 +59,7 @@ button{border:0;border-radius:8px;padding:12px 16px;font-size:15px;font-weight:6
 #cfgMsg{margin-top:8px;font-size:13px;font-weight:600}
 footer{max-width:720px;margin:auto;padding:0 14px 20px;font-size:12px;color:#607d8b}
 </style></head><body>
-<header><h1>🛡️ BTL IoT – Node ESP32</h1><p id="dev">ESP32_Node_01</p></header>
+<header><h1>🛡️ Edge Security – Node ESP32</h1><p id="dev">ESP32_Node_01</p></header>
 <main>
   <div class="card"><h2>Số người (AI – YOLOv8)</h2><div class="big" id="people">–</div></div>
   <div class="card"><h2>Trạng thái an ninh</h2><div class="big" id="sec">–</div><div id="ai"></div></div>
@@ -132,7 +132,7 @@ function saveAiCfg(){
       m.className='bad';m.textContent='✖ Lỗi kết nối tới ESP32: '+e;
     });
 }
-poll();setInterval(poll,3000);   // HTTP polling 3 s như LAB4
+poll();setInterval(poll,3000);   // HTTP polling 3 s
 </script></body></html>
 )rawliteral";
 }
@@ -248,7 +248,7 @@ void handleAlarm()
   server.send(200, "application/json", statusJson());
 }
 
-// Như LAB4 (nhiệm vụ B6): /toggle?led=1|2, phản hồi JSON trạng thái
+// Endpoint điều khiển LED: /toggle?led=1|2, phản hồi JSON trạng thái
 void handleToggle()
 {
   int led = server.arg("led").toInt();
@@ -259,7 +259,7 @@ void handleToggle()
   else if (led == 2)
   {
     led2_on = !led2_on;
-    digitalWrite(LED2_PIN, led2_on ? HIGH : LOW);   // B6: điều khiển LED2
+    digitalWrite(LED2_PIN, led2_on ? HIGH : LOW);   // điều khiển LED2
   }
   server.send(200, "application/json", statusJson());
 }
@@ -414,18 +414,18 @@ void setupServer()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Wi-Fi: AP <-> STA (LAB4, đã áp dụng FIX B3, B4)
+//  Wi-Fi: chuyển đổi chế độ AP <-> STA
 // ─────────────────────────────────────────────────────────────────────────────
 void startAP()
 {
   WiFi.mode(WIFI_AP);
   if (!WiFi.softAP(ssid.c_str(), password.c_str()))
-    Serial.println("softAP failed (password >= 8?)");   // FIX B3
+    Serial.println("softAP failed (password >= 8?)");
   Serial.print("AP IP address: ");
   Serial.println(WiFi.softAPIP());   // 192.168.4.1
   isAPMode = true;
   connecting = false;
-  isWifiConnected = false;            // FIX B3
+  isWifiConnected = false;
 }
 
 void connectToWiFi()
@@ -436,14 +436,14 @@ void connectToWiFi()
   else
     WiFi.begin(wifi_ssid.c_str(), wifi_password.c_str());
   Serial.print("Connecting to: ");
-  Serial.println(wifi_ssid);          // FIX B4: không in mật khẩu, có xuống dòng
+  Serial.println(wifi_ssid);          // không in mật khẩu ra Serial
 }
 
 void main_server_task(void *pvParameters)
 {
   pinMode(BOOT_PIN, INPUT_PULLUP);
-  pinMode(LED1_PIN, OUTPUT);          // FIX B5
-  pinMode(LED2_PIN, OUTPUT);          // FIX B5
+  pinMode(LED1_PIN, OUTPUT);
+  pinMode(LED2_PIN, OUTPUT);
   gpio_set_drive_capability((gpio_num_t)LED1_PIN, GPIO_DRIVE_CAP_0);
   gpio_set_drive_capability((gpio_num_t)LED2_PIN, GPIO_DRIVE_CAP_0);
   digitalWrite(LED1_PIN, LOW);
@@ -457,7 +457,7 @@ void main_server_task(void *pvParameters)
   prefs.end();
 
   startAP();
-  setupServer();                      // FIX B5: chỉ một lần
+  setupServer();                      // chỉ khởi tạo một lần
 
   while (1)
   {
@@ -468,7 +468,7 @@ void main_server_task(void *pvParameters)
     {
       vTaskDelay(pdMS_TO_TICKS(100));   // chống dội
       if (digitalRead(BOOT_PIN) == LOW && !isAPMode)
-        startAP();                      // FIX B5: không gọi lại setupServer()
+        startAP();                      // không gọi lại setupServer()
     }
 
     // Chế độ STA: chờ router (tối đa 10 s)
@@ -508,6 +508,6 @@ void main_server_task(void *pvParameters)
       lost_since = 0;
     }
 
-    vTaskDelay(pdMS_TO_TICKS(20));      // nhường CPU (FIX B5: pdMS_TO_TICKS)
+    vTaskDelay(pdMS_TO_TICKS(20));      // nhường CPU
   }
 }

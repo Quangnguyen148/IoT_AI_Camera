@@ -1,6 +1,6 @@
 """
-mqtt_gateway.py – Thành phần T08: IoT Gateway MQTT Client (paho-mqtt)
-====================================================================
+mqtt_gateway.py – MQTT Gateway Client (paho-mqtt)
+=================================================
 Tuân thủ 100% Hợp đồng Dữ liệu & Topic MQTT Gateway API của CoreIOT:
   • Connect device    : v1/gateway/connect    -> {"device": "Camera_AI_01", "type": "Camera_AI"}
   • Disconnect device : v1/gateway/disconnect -> {"device": "Camera_AI_01"}
@@ -33,7 +33,7 @@ logger = logging.getLogger("CoreIOTGateway")
 
 
 class CoreIOTGatewayClient:
-    """MQTT Gateway Bridge giữa Edge AI (TV1), Node ESP32 (TV2) và CoreIOT Cloud (TV3)."""
+    """MQTT Gateway Bridge giữa Edge AI, Node ESP32 và CoreIOT Cloud."""
 
     TOPIC_CONNECT = "v1/gateway/connect"
     TOPIC_DISCONNECT = "v1/gateway/disconnect"
@@ -433,7 +433,7 @@ class CoreIOTGatewayClient:
                 logger.info("Đã gửi Direct RPC response tới '%s': %s", direct_topic, response_value)
                 return
 
-            # 1. Topic phản hồi theo đặc tả nhóm: v1/gateway/rpc/response/{request_id}
+            # 1. Topic phản hồi chuẩn phụ: v1/gateway/rpc/response/{request_id}
             spec_topic = f"{self.TOPIC_RPC_RESPONSE_PREFIX}/{request_id}"
             spec_payload = json.dumps(response_value)
             client.publish(spec_topic, spec_payload, qos=1)

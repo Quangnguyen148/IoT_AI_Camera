@@ -1,12 +1,12 @@
 """
-web_server.py – Thành phần T07: Local Webserver trên thiết bị (FastAPI)
-======================================================================
+web_server.py – Local Webserver trên thiết bị Gateway (FastAPI)
+===============================================================
 Chức năng:
   1. GET /video_feed : Phát luồng video MJPEG trực tiếp từ Webcam (qua
      VisionAgent.get_latest_frame()) để thiết bị trong mạng LAN xem trực tiếp.
   2. GET / & POST /config : Trang HTML giám sát nhanh & form cấu hình động
      (CoreIOT Host, Port, Access Token, Gemini API Key, ngưỡng Quarantine).
-  3. /api/* : Internal REST API phục vụ giao diện Streamlit (T10) đồng bộ
+  3. /api/* : Internal REST API phục vụ giao diện Streamlit đồng bộ
      trạng thái AI, bật/tắt AI và truy xuất lịch sử log.
 """
 
@@ -77,7 +77,7 @@ def create_web_app(
     esp32_get_alarm_enabled_fn: Callable[[], bool] | None = None,
 ) -> FastAPI:
     """Khởi tạo ứng dụng FastAPI gắn với các callback của Gateway."""
-    app = FastAPI(title="IoT Edge Gateway Local Webserver (T07)", version="1.0.0")
+    app = FastAPI(title="Edge Gateway – Local Webserver", version="1.0.0")
 
     def _mjpeg_generator():
         while True:
@@ -371,7 +371,7 @@ def create_web_app(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IoT Edge Gateway - Local Webserver (T07)</title>
+  <title>Edge Gateway – Local Webserver</title>
   <style>
     :root {{
       --bg: #0b1120; --card: #111827; --border: #1f2937;
@@ -409,7 +409,7 @@ def create_web_app(
   <div class="container">
     <header>
       <div>
-        <h1>IoT Edge Gateway – Local Webserver (T07)</h1>
+        <h1>Edge Gateway – Local Webserver</h1>
         <div class="sub">Gateway: <b>{html.escape(cfg.gateway_name)}</b> | Thiết bị con: <b>{html.escape(cfg.device_name)}</b> | Truy cập LAN: <b>{html.escape(lan_url)}</b></div>
       </div>
       <div class="status-row" style="margin-top:0;">

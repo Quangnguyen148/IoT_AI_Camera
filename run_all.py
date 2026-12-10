@@ -1,5 +1,5 @@
 """
-run_all.py – Khởi chạy đồng thời Gateway Backend (T08 + T07 + AI) và Streamlit UI (T10)
+run_all.py – Khởi chạy đồng thời Gateway Backend (MQTT + Webserver + Edge AI) và Streamlit Dashboard
 Sử dụng:
     python run_all.py
     python run_all.py --mock
@@ -28,11 +28,11 @@ def main() -> None:
         "--server.port=8501",
     ]
 
-    print("[RUN_ALL] Đang khởi động IoT Gateway Backend (T08 + T07)...")
+    print("[RUN_ALL] Đang khởi động Edge Gateway Backend...")
     gw_proc = subprocess.Popen(gateway_cmd, cwd=str(BASE_DIR))
     time.sleep(2.0)
 
-    print("[RUN_ALL] Đang khởi động Streamlit Dashboard (T10) tại http://localhost:8501 ...")
+    print("[RUN_ALL] Đang khởi động Streamlit Dashboard tại http://localhost:8501 ...")
     st_proc = subprocess.Popen(streamlit_cmd, cwd=str(BASE_DIR))
 
     try:

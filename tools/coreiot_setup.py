@@ -1,19 +1,19 @@
 """
-coreiot_setup.py – Tự động cấu hình CoreIOT cho phần việc của Thành viên 3
-===========================================================================
+coreiot_setup.py – Tự động cấu hình CoreIOT Cloud qua REST API
+==============================================================
 Thực hiện qua REST API của CoreIOT (nền ThingsBoard):
 
-  T15  Tạo thiết bị Gateway "BTL_PC_GATEWAY" (bật cờ Is gateway), lấy Access Token,
-       ghi token vào file .env của TV2 (tuỳ chọn --tv2-env).
-  T12  Tạo/ cập nhật Rule Chain "BTL Camera AI Security" (lọc khung giờ cấm -> Create/Clear Alarm).
-  T13  Tạo Notification target + template, nối node "Send Notification" vào cuối Rule Chain.
-       Tạo Device profile "Camera_AI" dùng Rule Chain trên; chuyển Camera_AI_01 sang profile này.
-  T11  Import Dashboard "BTL IoT – Giám sát Camera AI".
+  • Tạo thiết bị Gateway "BTL_PC_GATEWAY" (bật cờ Is gateway), lấy Access Token,
+    ghi token vào file .env (tuỳ chọn --env).
+  • Tạo/cập nhật Rule Chain "BTL Camera AI Security" (lọc khung giờ cấm -> Create/Clear Alarm).
+  • Tạo Notification target + template, nối node "Send Notification" vào cuối Rule Chain.
+    Tạo Device profile "Camera_AI" dùng Rule Chain trên; chuyển Camera_AI_01 sang profile này.
+  • Import Dashboard "Edge AI – Giám sát Camera An Ninh".
 
-Cách dùng (chạy trên máy có Internet, cùng Python của TV2):
+Cách dùng (chạy trên máy có Internet):
     pip install requests python-dotenv
     python tools/coreiot_setup.py                       # chạy toàn bộ
-    python tools/coreiot_setup.py --tv2-env ../BTL_IoT_TV2/.env
+    python tools/coreiot_setup.py --env .env
     python tools/coreiot_setup.py --assign-only         # chỉ chuyển Camera_AI_01 sang profile Camera_AI
     python tools/coreiot_setup.py --forbidden 8 17      # đặt khung giờ cấm 8h -> 17h (để demo ban ngày)
 
@@ -113,18 +113,18 @@ class CoreIOT:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def step_gateway(api: CoreIOT) -> str:
-    print(f"\n[T15] Thiết bị Gateway '{t.GATEWAY_NAME}'")
+    print(f"\n[Gateway] Thiết bị Gateway '{t.GATEWAY_NAME}'")
     dev = api.get_device(t.GATEWAY_NAME)
     if dev is None:
         dev = api.post(
             "/api/device",
             {
                 "name": t.GATEWAY_NAME,
-                "label": "PC Gateway – BTL IoT",
+                "label": "PC Gateway – Edge AI Camera",
                 "additionalInfo": {
                     "gateway": True,
                     "overwriteActivityTime": False,
-                    "description": "IoT Gateway chạy trên Laptop (TV2) – YOLOv8 + Gemini",
+                    "description": "Edge AI PC Gateway – YOLOv8 + Gemini",
                 },
             },
         )
@@ -147,7 +147,7 @@ def step_gateway(api: CoreIOT) -> str:
 
 
 def step_notification(api: CoreIOT) -> tuple[str | None, list[str]]:
-    print("\n[T13] Notification target & template")
+    print("\n[Notification] Notification target & template")
     try:
         target = api.find_in_page("/api/notification/targets", "name", t.NOTIFICATION_TARGET_NAME)
         if target is None:
@@ -176,7 +176,7 @@ def step_notification(api: CoreIOT) -> tuple[str | None, list[str]]:
 
 
 def step_rule_chain(api: CoreIOT, template_id: str | None, target_ids: list[str]) -> dict:
-    print(f"\n[T12] Rule Chain '{t.RULE_CHAIN_NAME}'")
+    print(f"\n[RuleChain] Rule Chain '{t.RULE_CHAIN_NAME}'")
     export = t.build_rule_chain_export(template_id, target_ids)
     rc = api.find_in_page("/api/ruleChains?type=CORE", "name", t.RULE_CHAIN_NAME)
     if rc is None:
@@ -196,7 +196,7 @@ def step_rule_chain(api: CoreIOT, template_id: str | None, target_ids: list[str]
 
 
 def step_device_profile(api: CoreIOT, rule_chain: dict) -> dict:
-    print(f"\n[T12] Device profile '{t.DEVICE_PROFILE_NAME}' -> rule chain '{t.RULE_CHAIN_NAME}'")
+    print(f"\n[Profile] Device profile '{t.DEVICE_PROFILE_NAME}' -> rule chain '{t.RULE_CHAIN_NAME}'")
     prof = api.find_in_page("/api/deviceProfiles", "name", t.DEVICE_PROFILE_NAME)
     if prof is None:
         prof = api.post(
@@ -226,7 +226,7 @@ def step_device_profile(api: CoreIOT, rule_chain: dict) -> dict:
 
 
 def step_assign_device(api: CoreIOT, profile: dict | None) -> dict | None:
-    print(f"\n[T15] Thiết bị con '{t.DEVICE_NAME}'")
+    print(f"\n[Device] Thiết bị con '{t.DEVICE_NAME}'")
     dev = api.get_device(t.DEVICE_NAME)
     if dev is None:
         print("  • Chưa có – CoreIOT sẽ tự sinh khi Gateway gửi v1/gateway/connect.")
@@ -258,7 +258,7 @@ def step_forbidden_hours(api: CoreIOT, device: dict | None, start: int, end: int
 
 
 def step_dashboard(api: CoreIOT, replace: bool) -> None:
-    print(f"\n[T11] Dashboard '{t.DASHBOARD_TITLE}'")
+    print(f"\n[Dashboard] Dashboard '{t.DASHBOARD_TITLE}'")
     existing = api.find_in_page("/api/tenant/dashboards", "title", t.DASHBOARD_TITLE)
     if existing is not None:
         if not replace:
@@ -284,11 +284,11 @@ def write_token_to_env(env_path: Path, token: str) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Cấu hình CoreIOT cho BTL IoT (TV3)")
+    ap = argparse.ArgumentParser(description="Tự động cấu hình CoreIOT cho Edge AI Camera Security System")
     ap.add_argument("--url", default=os.getenv("COREIOT_URL", "https://app.coreiot.io"))
     ap.add_argument("--username", default=os.getenv("COREIOT_USERNAME"))
     ap.add_argument("--password", default=os.getenv("COREIOT_PASSWORD"))
-    ap.add_argument("--tv2-env", "--env", dest="tv2_env", type=Path,
+    ap.add_argument("--env", dest="env_file", type=Path,
                     help="Đường dẫn file .env để ghi GATEWAY_ACCESS_TOKEN (vd: .env)")
     ap.add_argument("--assign-only", action="store_true",
                     help="Chỉ chuyển Camera_AI_01 sang profile Camera_AI (+ khung giờ cấm nếu có --forbidden)")
@@ -313,8 +313,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         token = step_gateway(api)
-        if args.tv2_env:
-            write_token_to_env(args.tv2_env, token)
+        if args.env_file:
+            write_token_to_env(args.env_file, token)
 
         tpl_id, targets = step_notification(api)
         rc = step_rule_chain(api, tpl_id, targets)
@@ -325,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_dashboard:
             step_dashboard(api, args.replace_dashboard)
 
-        print("\nHOÀN TẤT. Gửi Access Token ở trên cho TV2 (hoặc nhập tại http://localhost:8000).")
+        print("\nHOÀN TẤT. Lưu Access Token ở trên vào .env (hoặc nhập tại http://localhost:8000).")
         return 0
     except (CoreIOTError, requests.RequestException, KeyError) as exc:
         print("\n✖ Lỗi:", exc)

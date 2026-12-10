@@ -22,7 +22,7 @@ def _dump(path: Path, data) -> None:
 
 
 def main() -> None:
-    print("Xuất cấu hình CoreIOT (TV3)...")
+    print("Xuất cấu hình CoreIOT...")
     _dump(OUT / "rulechain_btl_camera_ai_security.json", t.build_rule_chain_export())
     _dump(OUT / "dashboard_btl_camera_ai.json", t.build_dashboard())
     _dump(OUT / "notification_template.json", t.build_notification_template())

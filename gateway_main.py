@@ -1,11 +1,11 @@
 """
-gateway_main.py – Tiến trình lõi của IoT Edge Gateway (Thành viên 2)
-===================================================================
+gateway_main.py – Tiến trình lõi của Edge AI Gateway
+====================================================
 Kết nối và điều phối đồng bộ 4 thành phần:
-  1. Edge AI Module (vision_agent.py – Thành viên 1)
-  2. IoT Gateway MQTT Bridge (mqtt_gateway.py – T08)
-  3. Local Webserver & API (web_server.py – T07/T08)
-  4. Node ESP32 YoloUNO qua HTTP/LAN (esp32_node.py – T07/T08)
+  1. Edge AI Module (vision_agent.py)
+  2. MQTT Gateway Bridge (mqtt_gateway.py)
+  3. Local Webserver & API (web_server.py)
+  4. Node ESP32 YoloUNO qua HTTP/LAN (esp32_node.py)
 
 Chạy thực tế:
     python gateway_main.py
@@ -47,7 +47,7 @@ logger = logging.getLogger("GatewayMain")
 
 
 class GatewayOrchestrator:
-    """Điều phối vòng đời giữa VisionAgent, MQTT Gateway (T08), ESP32Node và Webserver."""
+    """Điều phối vòng đời giữa VisionAgent, MQTT Gateway, ESP32Node và Local Webserver."""
 
     def __init__(self, mock_mode: bool = False, mock_esp32: bool = False) -> None:
         self._mock_mode = mock_mode
@@ -294,7 +294,7 @@ class GatewayOrchestrator:
         signal.signal(signal.SIGINT, _graceful_shutdown)
         signal.signal(signal.SIGTERM, _graceful_shutdown)
 
-        logger.info("Local Webserver T07 sẵn sàng tại http://localhost:%d", cfg.webserver_port)
+        logger.info("Local Webserver sẵn sàng tại http://localhost:%d", cfg.webserver_port)
         try:
             server.run()
         finally:
@@ -305,7 +305,7 @@ class GatewayOrchestrator:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="IoT PC Gateway (T08 + T07 + VisionAgent + ESP32)")
+    parser = argparse.ArgumentParser(description="Edge AI PC Gateway (MQTT + Local Webserver + VisionAgent + ESP32)")
     parser.add_argument(
         "--mock",
         action="store_true",

@@ -1,11 +1,11 @@
 """
 esp32_node.py – Liên kết giữa IoT Gateway (PC) và Node ESP32 (YoloUNO) qua mạng LAN (HTTP)
 ==========================================================================================
-Node ESP32 chạy Web Server riêng (firmware BTL_ESP32_Node, theo khung LAB4). Gateway:
+Node ESP32 chạy Web Server riêng (firmware BTL_ESP32_Node). Gateway:
 
   • Nhận đăng ký:  ESP32 gọi  GET http://<gateway>:8000/api/esp32/register?ip=...&name=...
                    khi vừa có Wi-Fi (semaphore "Internet sẵn sàng"), nhắc lại mỗi 60 s.
-  • Hỏi vòng:      GET http://<esp32>/status?src=gateway  mỗi 5 s  (HTTP polling như LAB4)
+  • Hỏi vòng:      GET http://<esp32>/status?src=gateway  mỗi 5 s  (HTTP polling)
                    -> đẩy telemetry {"alarm_on": bool} của thiết bị con ESP32_Node_01 lên CoreIOT.
   • Đẩy dữ liệu AI: GET http://<esp32>/update?people=2&anomaly=1&ai=1  để dashboard trên ESP32 hiển thị.
   • Phân phối lệnh: RPC set_alarm(true/false) từ CoreIOT -> GET http://<esp32>/alarm?state=on&src=gateway

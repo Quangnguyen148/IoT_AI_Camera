@@ -1,6 +1,6 @@
 """
-streamlit_app.py – Thành phần T10: Giao diện giám sát & điều khiển trên Gateway local
-=====================================================================================
+streamlit_app.py – Giao diện giám sát & điều khiển cục bộ cho Edge Gateway
+==========================================================================
 Chạy độc lập:
     streamlit run streamlit_app.py
 """
@@ -20,7 +20,7 @@ from state_store import StateStore
 API_BASE_URL = os.getenv("GATEWAY_API_URL", "http://127.0.0.1:8000")
 
 st.set_page_config(
-    page_title="IoT Edge Gateway Dashboard (T10)",
+    page_title="Edge AI Camera Security Dashboard",
     page_icon="🛡️",
     layout="wide",
 )
@@ -142,7 +142,7 @@ with st.sidebar:
         st.warning("Gateway Service: OFFLINE (Hãy chạy `python gateway_main.py`)")
 
     st.divider()
-    st.subheader("Module Edge AI (T09)")
+    st.subheader("Module Edge AI")
     st.toggle(
         "Kích hoạt nhận diện & cảnh báo AI",
         key="ai_toggle",
@@ -159,7 +159,7 @@ with st.sidebar:
 
     st.divider()
     lan_url = initial_status.get("lan_url", API_BASE_URL)
-    st.markdown(f"**Local Webserver (T07):** [{lan_url}]({lan_url})")
+    st.markdown(f"**Local Webserver:** [{lan_url}]({lan_url})")
     cfg = initial_status.get("config", {})
     if cfg:
         st.caption(
@@ -172,7 +172,7 @@ with st.sidebar:
 run_interval: str | None = "2s" if auto_refresh else None
 
 # ── Header cố định ───────────────────────────────────────────────────────
-st.title("IoT Edge Gateway – Bảng Điều Khiển Giám Sát Cục Bộ (T10)")
+st.title("Edge Gateway – Bảng Điều Khiển Giám Sát Cục Bộ")
 st.caption("Giám sát số lượng người thời gian thực, log cảnh báo Gemini LLM và trạng thái đồng bộ CoreIOT Cloud.")
 
 
@@ -291,7 +291,7 @@ def render_people_chart() -> None:
 @st.fragment(run_every=run_interval)
 def render_llm_logs_tab() -> None:
     telemetry_logs, _ = fetch_logs(limit=150)
-    st.subheader("Nhật ký nhận xét & cảnh báo từ Gemini LLM (N01)")
+    st.subheader("Nhật ký nhận xét & cảnh báo từ Gemini LLM")
     only_alerts = st.checkbox(
         "Chỉ hiển thị các bản tin có phát hiện người / cảnh báo",
         value=True,
@@ -352,7 +352,7 @@ with tab_monitor:
 
     with right_col:
         # Khung MJPEG đặt NGOÀI @st.fragment để luồng video giữ cố định, không bao giờ nháy/ghosting
-        st.subheader("Luồng Video Webcam Trực Tiếp (T07)")
+        st.subheader("Luồng Video Webcam Trực Tiếp")
         if backend_online:
             st.markdown(
                 f'<img src="{API_BASE_URL}/video_feed" style="width:100%; border-radius:10px; border:1px solid #334155;" />',

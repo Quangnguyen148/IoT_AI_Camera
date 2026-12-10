@@ -1,15 +1,15 @@
 """
-coreiot_templates.py – Nguồn duy nhất (single source of truth) cho cấu hình CoreIOT của TV3
-==========================================================================================
+coreiot_templates.py – Nguồn duy nhất (single source of truth) cho cấu hình CoreIOT Cloud
+=========================================================================================
 Sinh ra:
-  • Rule Chain "BTL Camera AI Security"  (T12 + T13)
-  • Dashboard  "BTL IoT – Giám sát Camera AI" (T11)
+  • Rule Chain "BTL Camera AI Security" (lọc khung giờ cấm, Alarm, Notification & RPC ESP32)
+  • Dashboard  "Edge AI – Giám sát Camera An Ninh"
 
 Được dùng bởi:
   • export_templates.py  -> xuất file JSON tĩnh trong thư mục coreiot/ để Import bằng tay
   • coreiot_setup.py     -> tạo tự động qua REST API của CoreIOT (ThingsBoard)
 
-Hợp đồng dữ liệu (theo Tài liệu đặc tả hệ thống):
+Hợp đồng dữ liệu:
   Gateway  : BTL_PC_GATEWAY
   Thiết bị : Camera_AI_01
   Telemetry: people_count (int), anomaly_detected (bool), llm_alert (str)
@@ -26,7 +26,7 @@ DEVICE_NAME = "Camera_AI_01"
 ESP32_NAME = "ESP32_Node_01"
 DEVICE_PROFILE_NAME = "Camera_AI"
 RULE_CHAIN_NAME = "BTL Camera AI Security"
-DASHBOARD_TITLE = "BTL IoT – Giám sát Camera AI"
+DASHBOARD_TITLE = "Edge AI – Giám sát Camera An Ninh"
 ALARM_TYPE = "Xâm nhập ngoài giờ"
 NOTIFICATION_TEMPLATE_NAME = "BTL – Cảnh báo xâm nhập ngoài giờ"
 NOTIFICATION_TARGET_NAME = "BTL – Tenant administrators"
@@ -41,7 +41,7 @@ TIMEZONE_OFFSET_HOURS = 7
 # Script dùng trong Rule Chain (JavaScript – tương thích mọi phiên bản ThingsBoard)
 # ─────────────────────────────────────────────────────────────────────────────
 
-FORBIDDEN_FILTER_JS = f"""// T12 – Có người xuất hiện trong khung giờ cấm?
+FORBIDDEN_FILTER_JS = f"""// Rule Chain Filter – Kiểm tra có người xuất hiện trong khung giờ cấm hay không
 // Khung giờ cấm đọc từ Server attributes (forbidden_start_hour, forbidden_end_hour),
 // nếu chưa đặt thì dùng mặc định {DEFAULT_FORBIDDEN_START}h -> {DEFAULT_FORBIDDEN_END}h (giờ Việt Nam).
 var count = Number(msg.people_count);
@@ -96,7 +96,7 @@ details.people_count_at_clear = Number(msg.people_count) || 0;
 return details;
 """
 
-NOTIFY_TRANSFORM_JS = """// T13 – Chuẩn bị biến cho mẫu thông báo (Notification template)
+NOTIFY_TRANSFORM_JS = """// Notification Transform – Chuẩn bị biến cho mẫu thông báo (Notification template)
 // msg lúc này là đối tượng Alarm vừa được tạo; đưa thông tin cần hiển thị vào metadata
 var d = msg.details || {};
 metadata.people_count = String(d.people_count !== undefined ? d.people_count : '');
@@ -128,7 +128,7 @@ def _js_node(script: str) -> dict:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# RULE CHAIN (T12 + T13)
+# RULE CHAIN (ALARM, NOTIFICATION & ESP32 RPC)
 # ─────────────────────────────────────────────────────────────────────────────
 
 def build_rule_chain_nodes(
@@ -137,7 +137,7 @@ def build_rule_chain_nodes(
 ) -> tuple[list[dict], list[dict]]:
     """Trả về (nodes, connections) của rule chain.
 
-    Nếu có notification_template_id + target thì thêm node Send Notification (T13).
+    Nếu có notification_template_id + target thì thêm node Send Notification.
     """
 
     def node(type_: str, name: str, x: int, y: int, config: dict) -> dict:
@@ -310,9 +310,9 @@ def build_rule_chain_export(
         "ruleChain": {
             "additionalInfo": {
                 "description": (
-                    "BTL IoT – TV3. T12: tạo cảnh báo khi people_count > 0 trong khung giờ cấm, "
-                    "đồng thời RPC set_alarm bật đèn/còi trên Node ESP32 (ESP32_Node_01); "
-                    "T13: gửi notification (chuông đỏ). Gán làm Default rule chain của "
+                    "Rule Chain an ninh Camera Edge AI: tạo cảnh báo khi people_count > 0 trong khung giờ cấm, "
+                    "đồng thời gửi RPC set_alarm bật đèn/còi trên Node ESP32 (ESP32_Node_01) "
+                    "và gửi thông báo (Notification). Gán làm Default rule chain của "
                     f"Device profile '{DEVICE_PROFILE_NAME}'."
                 )
             },
@@ -333,7 +333,7 @@ def build_rule_chain_export(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# NOTIFICATION (T13)
+# NOTIFICATION
 # ─────────────────────────────────────────────────────────────────────────────
 
 def build_notification_template() -> dict:
@@ -363,13 +363,13 @@ def build_notification_target() -> dict:
         "configuration": {
             "type": "PLATFORM_USERS",
             "usersFilter": {"type": "TENANT_ADMINISTRATORS"},
-            "description": "Gửi tới quản trị viên tenant (tài khoản nhóm BTL)",
+            "description": "Gửi tới quản trị viên tenant",
         },
     }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# DASHBOARD (T11)
+# DASHBOARD
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ID cố định để file JSON xuất ra ổn định giữa các lần chạy
@@ -632,7 +632,7 @@ def build_dashboard() -> dict:
         "mobileHide": False,
         "mobileOrder": None,
         "configuration": {
-            "description": "T11 – Giám sát số người (YOLOv8 + Gemini) từ Camera_AI_01 qua BTL_PC_GATEWAY",
+            "description": "Giám sát số người (YOLOv8 + Gemini) từ Camera_AI_01 qua BTL_PC_GATEWAY",
             "widgets": widgets,
             "states": {
                 "default": {

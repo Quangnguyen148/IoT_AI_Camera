@@ -1,7 +1,7 @@
 """
-gateway_simulator.py – Giả lập BTL_PC_GATEWAY để TV3 kiểm thử CoreIOT độc lập (T15, T11, T12, T13)
-=================================================================================================
-Gửi đúng Hợp đồng dữ liệu của nhóm qua MQTT Gateway API, không cần Webcam / YOLO / Gemini:
+gateway_simulator.py – Giả lập BTL_PC_GATEWAY để kiểm thử CoreIOT độc lập
+=========================================================================
+Gửi đúng chuẩn giao thức MQTT Gateway API, không cần Webcam / YOLO / Gemini:
   • v1/gateway/connect   {"device": "Camera_AI_01"}
   • v1/gateway/telemetry {"Camera_AI_01": [{"ts": ..., "values": {people_count, anomaly_detected, llm_alert}}]}
   • v1/gateway/rpc       nhận set_ai_status / get_ai_status và trả lời đúng chuẩn

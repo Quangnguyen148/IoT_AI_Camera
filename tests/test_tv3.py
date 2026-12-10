@@ -1,5 +1,5 @@
 """
-test_tv3.py – Kiểm thử phần việc TV3 (không cần Internet)
+test_tv3.py – Kiểm thử tích hợp CoreIOT Cloud (RuleChain, Dashboard & Setup API)
 
     python -m unittest discover -s tests -v
 
@@ -230,7 +230,7 @@ def make_handler(tb: FakeTB):
             body = json.loads(self.rfile.read(n) or b"null")
             p = urlparse(self.path).path
             if p == "/api/auth/login":
-                ok = body == {"username": "tv3@hcmut.edu.vn", "password": "secret"}
+                ok = body == {"username": "admin@example.com", "password": "secret"}
                 return self._send(200, {"token": "FAKE"}) if ok else self._send(401, {})
             if not self._auth():
                 return
@@ -279,14 +279,14 @@ class TestSetupScript(unittest.TestCase):
     def run_setup(self, *extra):
         import coreiot_setup
 
-        return coreiot_setup.main(["--url", self.url, "--username", "tv3@hcmut.edu.vn",
+        return coreiot_setup.main(["--url", self.url, "--username", "admin@example.com",
                                    "--password", "secret", *extra])
 
     def test_full_flow_and_idempotent(self):
         env = Path(self.tmp.name) / ".env"
         env.write_text("COREIOT_HOST=app.coreiot.io\nGATEWAY_ACCESS_TOKEN=YOUR_TOKEN\n", encoding="utf-8")
 
-        self.assertEqual(self.run_setup("--tv2-env", str(env)), 0)
+        self.assertEqual(self.run_setup("--env", str(env)), 0)
         gw = next(d for d in self.tb.devices.values() if d["name"] == t.GATEWAY_NAME)
         self.assertTrue(gw["additionalInfo"]["gateway"])
         self.assertIn("GATEWAY_ACCESS_TOKEN=TOKEN_", env.read_text(encoding="utf-8"))

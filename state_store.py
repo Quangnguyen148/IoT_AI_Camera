@@ -1,6 +1,6 @@
 """
 state_store.py – Lưu trữ trạng thái thời gian thực và lịch sử log (SQLite + Memory)
-Phục vụ đồng bộ dữ liệu giữa Gateway (T08), Webserver (T07) và Streamlit UI (T10).
+Phục vụ đồng bộ dữ liệu giữa Gateway Backend, Local Webserver và Streamlit Dashboard.
 """
 
 from __future__ import annotations

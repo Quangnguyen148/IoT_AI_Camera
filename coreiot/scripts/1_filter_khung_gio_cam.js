@@ -1,4 +1,4 @@
-// T12 – Có người xuất hiện trong khung giờ cấm?
+// Rule Chain Filter – Kiểm tra có người xuất hiện trong khung giờ cấm hay không
 // Khung giờ cấm đọc từ Server attributes (forbidden_start_hour, forbidden_end_hour),
 // nếu chưa đặt thì dùng mặc định 22h -> 6h (giờ Việt Nam).
 var count = Number(msg.people_count);
